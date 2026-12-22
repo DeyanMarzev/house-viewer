@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.db
+.claude/
+*.tsbuildinfo
+
+# This repository is public. The house model, documents and videos never go in it.
+models/revit-json/
+web/public/models/
+*.bin
+*.glb
+*.ifc
+*.rvt
+*.blend*
+*.ply
+*.mp4
+*.mov
+*.jpg
+*.jpeg
+*.pdf

@@ -1,0 +1,524 @@
+import CameraControls from 'camera-controls';
+import * as THREE from 'three';
+import { Outline } from './Outline';
+import { contains, everything, moveSide, overlaps, type Region } from './region';
+import type { HouseElement, Manifest, Vec3 } from './types';
+import type { Look } from './visibility';
+
+CameraControls.install({ THREE });
+
+interface Item { el: HouseElement; mesh: THREE.Mesh; full: THREE.Material[]; look: Look; cut: number }
+interface Cap { plane: THREE.Plane; material: number; back: THREE.Mesh; front: THREE.Mesh; fill: THREE.Mesh }
+interface Handle { mesh: THREE.Mesh; axis: number; side: 'min' | 'max' }
+
+export interface SceneEvents {
+  pick(uid: string | null, add: boolean): void;
+  hover(uid: string | null, x: number, y: number): void;
+  box(region: Region): void;
+  /** Pixels covered by panels lying over the model. Only zooming to something takes them into account. */
+  covered(): { left: number; right: number; bottom: number };
+}
+
+const CAP_SIZE = 200;
+const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+
+function boxLines(color: string): THREE.LineSegments {
+  const line = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+    new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }),
+  );
+  line.renderOrder = 50;
+  line.visible = false;
+  return line;
+}
+
+function placeBox(o: THREE.Object3D, r: Region | null): void {
+  o.visible = !!r;
+  if (!r) return;
+  o.position.set((r.min[0] + r.max[0]) / 2, (r.min[1] + r.max[1]) / 2, (r.min[2] + r.max[2]) / 2);
+  o.scale.set(r.max[0] - r.min[0], r.max[1] - r.min[1], r.max[2] - r.min[2]);
+}
+
+/** Draws the house. Knows nothing about Vue: it is told what to show, and reports clicks back. */
+export class HouseScene {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(45, 1, 0.1, 400);
+  private readonly controls: CameraControls;
+  private readonly clock = new THREE.Timer();
+  private readonly items = new Map<string, Item>();
+  private readonly house = new THREE.Group();
+  private readonly caps = new THREE.Group();
+  private capList: Cap[] = [];
+  /** Every visible solid of one material in one piece, by material. */
+  private readonly capGeometry = new Map<number, THREE.BufferGeometry>();
+  private materialColors: string[] = [];
+  private readonly ghostMaterial = new THREE.MeshBasicMaterial({ color: '#7d8a83', transparent: true, opacity: 0.07, depthWrite: false });
+  private readonly outline = new Outline();
+  private selection: string[] = [];
+  private hovered: string | null = null;
+  private solidDirty = true;
+  private readonly sectionBox = boxLines('#c2410c');
+  private readonly handles: Handle[] = [];
+  private planes: THREE.Plane[] = [];
+  private region: Region = everything();
+  private box: Region | null = null;
+  private readonly shift = new THREE.Vector2();
+  private readonly shiftTo = new THREE.Vector2();
+  private dirty = true;
+  private capsDirty = true;
+  private frame = 0;
+  private readonly ray = new THREE.Raycaster();
+  private down: { x: number; y: number; id: number } | null = null;
+  private dragging: { handle: Handle; offset: number; id: number } | null = null;
+  private readonly abort = new AbortController();
+  private readonly resize: ResizeObserver;
+  private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly events: SceneEvents) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.localClippingEnabled = true;
+    this.renderer.setClearColor('#000000', 0);
+
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#a8a498', 1.75));
+    const sun = new THREE.DirectionalLight('#fff6e6', 1.75);
+    sun.position.set(14, 24, 18);
+    const fill = new THREE.DirectionalLight('#dfe9ff', 0.7);
+    fill.position.set(-16, 10, -12);
+    this.scene.add(sun, fill, this.house, this.caps, this.sectionBox);
+
+    for (let axis = 0; axis < 3; axis++)
+      for (const side of ['min', 'max'] as const) {
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 20, 14),
+          new THREE.MeshBasicMaterial({ color: '#c2410c', depthTest: false, transparent: true }),
+        );
+        mesh.renderOrder = 60;
+        mesh.visible = false;
+        this.handles.push({ mesh, axis, side });
+        this.scene.add(mesh);
+      }
+
+    this.controls = new CameraControls(this.camera, canvas);
+    this.controls.smoothTime = 0.18;
+    this.controls.draggingSmoothTime = 0.06;
+    this.controls.dollyToCursor = true;
+    this.controls.minDistance = 0.4;
+    this.controls.maxDistance = 120;
+    this.controls.maxPolarAngle = Math.PI * 0.95;
+
+    const on = { signal: this.abort.signal };
+    // Capture: a grab on a box handle must stop the camera from moving too.
+    canvas.addEventListener('pointerdown', this.onDown, { ...on, capture: true });
+    canvas.addEventListener('pointermove', this.onMove, on);
+    canvas.addEventListener('pointerup', this.onUp, on);
+    canvas.addEventListener('pointercancel', this.onCancel, on);
+    canvas.addEventListener('pointerleave', () => this.events.hover(null, 0, 0), on);
+    canvas.addEventListener('dblclick', (e) => {
+      const uid = this.pickAt(e.clientX, e.clientY);
+      if (uid) this.fit([uid]);
+    }, on);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault(), on);
+
+    this.resize = new ResizeObserver(() => this.fitCanvas());
+    this.resize.observe(canvas.parentElement!);
+    this.fitCanvas();
+    this.frame = requestAnimationFrame(this.tick);
+  }
+
+  // ---- Loading ------------------------------------------------------------------
+
+  async load(manifest: Manifest, base: string, progress: (done: number, total: number) => void): Promise<void> {
+    // Walls and joists often end exactly level with a floor's surface; there the floor must win.
+    const make = (behind: number) => manifest.materials.map((m) => new THREE.MeshStandardMaterial({
+      color: m.color, roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
+      transparent: m.opacity < 1, opacity: m.opacity, depthWrite: m.opacity >= 1,
+      clippingPlanes: this.planes,
+      polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: behind,
+    }));
+    const floors = make(0);
+    const others = make(4);
+    this.materialColors = manifest.materials.map((m) => m.color);
+    let done = 0;
+    progress(0, manifest.layers.length);
+    await Promise.all(manifest.layers.map(async (layer) => {
+      const res = await fetch(`${base}/${layer.id}.bin`);
+      if (!res.ok) throw new Error(`${layer.name} could not be loaded (${res.status})`);
+      const buf = await res.arrayBuffer();
+      const v = layer.vertexCount;
+      if (buf.byteLength !== v * 16 + layer.indexCount * 4) throw new Error(`${layer.name} is incomplete`);
+      const pos = new Float32Array(buf, 0, v * 3);
+      const nor = new Int8Array(buf, v * 12, v * 4);
+      const idx = new Uint32Array(buf, v * 16, layer.indexCount);
+      for (const el of manifest.elements) {
+        if (el.layer !== layer.id) continue;
+        const [vs, vc] = el.vertices;
+        const [is, ic] = el.indices;
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(vs * 3, (vs + vc) * 3), 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(vs * 4, (vs + vc) * 4), 4, true));
+        geo.setIndex(new THREE.BufferAttribute(idx.subarray(is, is + ic), 1));
+        el.groups.forEach(([, start, count], i) => geo.addGroup(start, count, i));
+        const full = el.groups.map(([m]) => (el.category === 'Floors' ? floors : others)[m]!);
+        const mesh = new THREE.Mesh(geo, full);
+        mesh.name = el.uid;
+        mesh.matrixAutoUpdate = false;
+        this.house.add(mesh);
+        // A window is cut in its frame's colour, not its glass: the largest material you can't see through.
+        const solid = el.groups.filter(([m]) => manifest.materials[m]!.opacity >= 1);
+        const cut = (solid.length ? solid : el.groups).reduce((a, b) => (b[2] > a[2] ? b : a))[0];
+        this.items.set(el.uid, { el, mesh, full, look: 'shown', cut });
+      }
+      progress(++done, manifest.layers.length);
+    }));
+    this.buildCaps();
+    this.solidDirty = this.dirty = true;
+  }
+
+  // ---- What is shown ------------------------------------------------------------
+
+  setLooks(look: (el: HouseElement) => Look): void {
+    for (const item of this.items.values()) {
+      item.look = look(item.el);
+      item.mesh.visible = item.look !== 'hidden';
+      item.mesh.material = item.look === 'ghost' ? this.ghostMaterial : item.full;
+      item.mesh.renderOrder = item.look === 'ghost' ? 5 : 0;
+    }
+    this.capsDirty = this.solidDirty = this.dirty = true;
+    this.updateTargets();
+  }
+
+  setSelection(uids: Iterable<string>): void {
+    this.selection = [...uids];
+    this.updateTargets();
+  }
+
+  setHover(uid: string | null): void {
+    this.hovered = uid;
+    this.updateTargets();
+  }
+
+  private updateTargets(): void {
+    const shape = (uids: string[]) => {
+      const items = uids.map((uid) => this.items.get(uid)).filter((i) => i?.look === 'shown') as Item[];
+      return items.length ? { all: this.merge(items), closed: this.merge(items.filter((i) => i.el.closed)) } : null;
+    };
+    this.outline.setTargets(
+      shape(this.selection),
+      this.hovered ? shape([this.hovered]) : null,
+    );
+    this.dirty = true;
+  }
+
+  /** `region` is everything still visible; `box` is the section box when it can be dragged. */
+  setSection(region: Region, box: Region | null): void {
+    this.region = region;
+    this.box = box;
+    const planes: THREE.Plane[] = [];
+    for (let a = 0; a < 3; a++) {
+      if (Number.isFinite(region.min[a])) planes.push(new THREE.Plane(AXES[a]!.clone(), -region.min[a]!));
+      if (Number.isFinite(region.max[a])) planes.push(new THREE.Plane(AXES[a]!.clone().negate(), region.max[a]!));
+    }
+    const sameCount = planes.length === this.planes.length;
+    if (sameCount && planes.every((p, i) => p.normal.equals(this.planes[i]!.normal)))
+      planes.forEach((p, i) => this.planes[i]!.copy(p));
+    else {
+      this.planes = planes;
+      for (const item of this.items.values()) for (const m of item.full) m.clippingPlanes = planes;
+      this.ghostMaterial.clippingPlanes = planes;
+      this.outline.setPlanes(planes ?? []);
+      this.buildCaps();
+    }
+    placeBox(this.sectionBox, box);
+    this.dirty = true;
+  }
+
+  /** Solid faces where the cut goes through walls and floors: one stencil pass per plane and material. */
+  private buildCaps(): void {
+    this.caps.clear();
+    for (const c of this.capList) {
+      for (const m of [c.back, c.front, c.fill]) (m.material as THREE.Material).dispose();
+      c.fill.geometry.dispose();
+    }
+    const materials = [...new Set([...this.items.values()].filter((i) => i.el.closed).map((i) => i.cut))];
+    let order = 1;
+    this.capList = this.planes.flatMap((plane) => materials.map((material) => {
+      const stencil = (side: THREE.Side, op: THREE.StencilOp) => {
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+          side, clippingPlanes: [plane], colorWrite: false, depthWrite: false, depthTest: false,
+          stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op,
+        }));
+        mesh.renderOrder = order;
+        mesh.frustumCulled = false;
+        return mesh;
+      };
+      const fill = new THREE.Mesh(new THREE.PlaneGeometry(CAP_SIZE, CAP_SIZE), new THREE.MeshBasicMaterial({
+        color: this.materialColors[material]!, side: THREE.DoubleSide, clippingPlanes: this.planes.filter((p) => p !== plane),
+        stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+        stencilFail: THREE.ZeroStencilOp, stencilZFail: THREE.ZeroStencilOp, stencilZPass: THREE.ZeroStencilOp,
+      }));
+      fill.renderOrder = order + 0.005;
+      fill.frustumCulled = false;
+      fill.onAfterRender = (r) => r.clearStencil();
+      const cap = {
+        plane, material, fill,
+        back: stencil(THREE.BackSide, THREE.IncrementWrapStencilOp),
+        front: stencil(THREE.FrontSide, THREE.DecrementWrapStencilOp),
+      };
+      order += 0.01;
+      this.caps.add(cap.back, cap.front, cap.fill);
+      return cap;
+    }));
+    this.capsDirty = true;
+  }
+
+  private updateCaps(): void {
+    if (this.capsDirty && this.capList.length) {
+      for (const g of this.capGeometry.values()) g.dispose();
+      this.capGeometry.clear();
+      const byMaterial = new Map<number, Item[]>();
+      for (const i of this.items.values())
+        if (i.look === 'shown' && i.el.closed) byMaterial.set(i.cut, [...(byMaterial.get(i.cut) ?? []), i]);
+      for (const [material, solid] of byMaterial) this.capGeometry.set(material, this.merge(solid));
+      for (const c of this.capList) {
+        const geo = this.capGeometry.get(c.material);
+        for (const m of [c.back, c.front, c.fill]) m.visible = !!geo;
+        if (geo) c.back.geometry = c.front.geometry = geo;
+      }
+      this.capsDirty = false;
+    }
+    for (const { plane, fill } of this.capList) {
+      plane.coplanarPoint(fill.position);
+      fill.quaternion.setFromUnitVectors(AXES[2]!, plane.normal);
+    }
+  }
+
+  /** What can hide something else from view: everything shown, except glass. */
+  private updateSolid(): void {
+    this.solidDirty = false;
+    const parts = [...this.items.values()].filter((i) => i.look === 'shown').flatMap(({ mesh, full }) =>
+      mesh.geometry.groups.filter((g) => !full[g.materialIndex!]!.transparent).map((g) => ({ mesh, ...g })));
+    const pos: Float32Array[] = [];
+    const idx = new Uint32Array(parts.reduce((n, p) => n + p.count, 0));
+    const base = new Map<THREE.Mesh, number>();
+    let v = 0;
+    let n = 0;
+    for (const { mesh, start, count } of parts) {
+      if (!base.has(mesh)) {
+        const p = mesh.geometry.getAttribute('position').array as Float32Array;
+        base.set(mesh, v);
+        pos.push(p);
+        v += p.length / 3;
+      }
+      const from = base.get(mesh)!;
+      const ix = mesh.geometry.index!.array;
+      for (let k = start; k < start + count; k++) idx[n++] = ix[k]! + from;
+    }
+    const all = new Float32Array(v * 3);
+    let at = 0;
+    for (const p of pos) { all.set(p, at); at += p.length; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(all, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const closed = [...this.items.values()].filter((i) => i.look === 'shown' && i.el.closed);
+    this.outline.setSolid({ all: geo, closed: this.merge(closed) });
+  }
+
+  private merge(items: Item[]): THREE.BufferGeometry {
+    const pos = new Float32Array(items.reduce((n, i) => n + i.el.vertices[1], 0) * 3);
+    const idx = new Uint32Array(items.reduce((n, i) => n + i.el.indices[1], 0));
+    let v = 0;
+    let n = 0;
+    for (const { mesh } of items) {
+      const p = mesh.geometry.getAttribute('position').array;
+      const ix = mesh.geometry.index!.array;
+      pos.set(p, v * 3);
+      for (let k = 0; k < ix.length; k++) idx[n++] = ix[k]! + v;
+      v += p.length / 3;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    return geo;
+  }
+
+  setColors(background: string, accent: string, box: string): void {
+    this.outline.setColor(accent);
+    for (const o of [this.sectionBox, ...this.handles.map((h) => h.mesh)]) (o.material as THREE.MeshBasicMaterial).color.set(box);
+    this.scene.background = new THREE.Color(background);
+    this.dirty = true;
+  }
+
+  // ---- Camera -------------------------------------------------------------------
+
+  fitRegion(r: Region, animate = true): void {
+    const sphere = new THREE.Box3(new THREE.Vector3(...r.min), new THREE.Vector3(...r.max)).getBoundingSphere(new THREE.Sphere());
+    sphere.radius = Math.max(sphere.radius * 1.12, 0.5);
+    // Centre it in the part of the view no panel covers.
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const { left, right, bottom } = this.events.covered();
+    sphere.radius *= Math.min(w, h) / Math.max(Math.min(w - left - right, h - bottom), 100);
+    this.shiftTo.set((right - left) / 2, bottom / 2);
+    const smooth = animate && !this.calm.matches;
+    if (!smooth) this.shift.copy(this.shiftTo);
+    this.applyShift();
+    void this.controls.fitToSphere(sphere, smooth);
+    this.dirty = true;
+  }
+
+  fit(uids: string[]): void {
+    const box = new THREE.Box3();
+    for (const uid of uids) {
+      const el = this.items.get(uid)?.el;
+      if (el) box.union(new THREE.Box3(new THREE.Vector3(...el.min), new THREE.Vector3(...el.max)));
+    }
+    if (!box.isEmpty()) this.fitRegion({ min: box.min.toArray(), max: box.max.toArray() });
+  }
+
+  turnTo(azimuth: number, polar: number, animate = true): void {
+    void this.controls.normalizeRotations().rotateTo(azimuth, polar, animate && !this.calm.matches);
+    this.dirty = true;
+  }
+
+  // ---- Pointer ------------------------------------------------------------------
+
+  private aim(x: number, y: number): void {
+    const r = this.canvas.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
+  }
+
+  /** The object actually seen at a point: hidden, ghosted and cut-away parts are ignored. */
+  pickAt(x: number, y: number): string | null {
+    this.aim(x, y);
+    const meshes = [...this.items.values()]
+      .filter((i) => i.look === 'shown' && overlaps(this.region, i.el.min, i.el.max))
+      .map((i) => i.mesh);
+    const hit = this.ray.intersectObjects(meshes, false).find((h) => contains(this.region, h.point.toArray() as Vec3));
+    return hit?.object.name ?? null;
+  }
+
+  private handleAt(x: number, y: number, touch: boolean): Handle | null {
+    if (!this.box) return null;
+    const r = this.canvas.getBoundingClientRect();
+    let best: Handle | null = null;
+    let near = touch ? 26 : 14;
+    for (const h of this.handles) {
+      const p = h.mesh.position.clone().project(this.camera);
+      if (p.z > 1) continue;
+      const d = Math.hypot(r.left + ((p.x + 1) / 2) * r.width - x, r.top + ((1 - p.y) / 2) * r.height - y);
+      if (d < near) { near = d; best = h; }
+    }
+    return best;
+  }
+
+  /** Where along the handle's axis the pointer is closest. */
+  private along(handle: Handle, x: number, y: number): number {
+    this.aim(x, y);
+    const axis = AXES[handle.axis]!;
+    const o = this.ray.ray.origin;
+    const d = this.ray.ray.direction;
+    const w = handle.mesh.position.clone().sub(o);
+    const b = axis.dot(d);
+    const denom = 1 - b * b;
+    if (denom < 1e-3) return handle.mesh.position.getComponent(handle.axis);
+    return handle.mesh.position.getComponent(handle.axis) + (b * d.dot(w) - axis.dot(w)) / denom;
+  }
+
+  private onDown = (e: PointerEvent): void => {
+    const handle = e.button === 0 ? this.handleAt(e.clientX, e.clientY, e.pointerType === 'touch') : null;
+    if (handle && this.box) {
+      this.dragging = { handle, id: e.pointerId, offset: this.box[handle.side][handle.axis]! - this.along(handle, e.clientX, e.clientY) };
+      this.controls.enabled = false;
+      this.canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    // A second finger means pinch or pan, not a tap.
+    this.down = this.down || e.button !== 0 ? null : { x: e.clientX, y: e.clientY, id: e.pointerId };
+  };
+
+  private onMove = (e: PointerEvent): void => {
+    if (this.dragging?.id === e.pointerId && this.box) {
+      const { handle, offset } = this.dragging;
+      this.events.box(moveSide(this.box, handle.axis, handle.side, this.along(handle, e.clientX, e.clientY) + offset));
+      return;
+    }
+    if (e.pointerType !== 'mouse' || e.buttons) { this.events.hover(null, 0, 0); return; }
+    const handle = this.handleAt(e.clientX, e.clientY, false);
+    this.canvas.style.cursor = handle ? 'grab' : '';
+    this.events.hover(handle ? null : this.pickAt(e.clientX, e.clientY), e.clientX, e.clientY);
+  };
+
+  private onUp = (e: PointerEvent): void => {
+    if (this.dragging) { this.onCancel(); return; }
+    const d = this.down;
+    this.down = null;
+    if (!d || d.id !== e.pointerId || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) return;
+    this.events.pick(this.pickAt(e.clientX, e.clientY), e.ctrlKey || e.metaKey || e.shiftKey);
+  };
+
+  private onCancel = (): void => {
+    this.dragging = null;
+    this.down = null;
+    this.controls.enabled = true;
+  };
+
+  // ---- Drawing ------------------------------------------------------------------
+
+  private fitCanvas(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas.parentElement!;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.outline.setSize(w, h, this.renderer.getPixelRatio());
+    this.camera.aspect = w / h;
+    this.applyShift();
+    this.dirty = true;
+  }
+
+  /** Slides the picture sideways or up without changing what the camera turns around. */
+  private applyShift(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas.parentElement!;
+    if (this.shift.lengthSq() > 0.01) this.camera.setViewOffset(w, h, this.shift.x, this.shift.y, w, h);
+    else this.camera.clearViewOffset();
+  }
+
+  /** Only draws when something changed, so a phone left open doesn't run warm. */
+  private tick = (time: number): void => {
+    this.frame = requestAnimationFrame(this.tick);
+    this.clock.update(time);
+    const delta = Math.min(this.clock.getDelta(), 0.1);
+    const moved = this.controls.update(delta);
+    if (!this.shift.equals(this.shiftTo)) {
+      this.shift.lerp(this.shiftTo, 1 - Math.exp(-delta / 0.12));
+      if (this.shift.distanceTo(this.shiftTo) < 0.5) this.shift.copy(this.shiftTo);
+      this.applyShift();
+      this.dirty = true;
+    }
+    if (!moved && !this.dirty) return;
+    this.dirty = false;
+    this.updateCaps();
+    for (const h of this.handles) {
+      h.mesh.visible = !!this.box;
+      if (!this.box) continue;
+      for (let a = 0; a < 3; a++)
+        h.mesh.position.setComponent(a, a === h.axis ? this.box[h.side][a]! : (this.box.min[a]! + this.box.max[a]!) / 2);
+      h.mesh.scale.setScalar(this.camera.position.distanceTo(h.mesh.position) * 0.009);
+    }
+    this.renderer.render(this.scene, this.camera);
+    if (this.outline.active) {
+      if (this.solidDirty) this.updateSolid();
+      this.outline.render(this.renderer, this.camera);
+    }
+  };
+
+  dispose(): void {
+    cancelAnimationFrame(this.frame);
+    this.abort.abort();
+    this.resize.disconnect();
+    this.controls.dispose();
+    for (const i of this.items.values()) i.mesh.geometry.dispose();
+    for (const g of this.capGeometry.values()) g.dispose();
+    this.outline.dispose();
+    this.renderer.dispose();
+  }
+}

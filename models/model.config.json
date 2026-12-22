@@ -1,0 +1,32 @@
+{
+  "layers": [
+    { "id": "structure", "name": "Structure", "file": "House_structure.json" },
+    { "id": "finishes", "name": "Finishes, doors and windows", "file": "House_Finishes.json" },
+    { "id": "plumbing", "name": "Plumbing", "file": "House_Plumbing.json" },
+    { "id": "sensors", "name": "Sensors", "file": "House_Sensors.json", "color": "#0f766e" },
+    { "id": "landscape", "name": "Garden and ground", "file": "House_Landscape.json", "color": "#a3b18a", "context": true },
+    { "id": "neighbours", "name": "Neighbouring house", "file": "House_AdjacentBuildings.json", "color": "#c9ccc6", "context": true, "hideWhenCut": true }
+  ],
+  "levels": [
+    { "id": "ground", "name": "Ground", "elevation": 0.07, "to": 2.6 },
+    { "id": "first", "name": "First", "elevation": 2.88, "to": 5.4 },
+    { "id": "top", "name": "Top", "elevation": 5.83, "to": 8.1 }
+  ],
+  "colors": {
+    "Brickwork": "#b9785f",
+    "Plasterboard": "#eeebe4",
+    "Timber": "#c89f6c",
+    "Wood - Dimensional Lumber": "#d8b47e",
+    "Wood - White": "#f4f3ef",
+    "White_Plastic": "#f2f2f0",
+    "Porcelain": "#f6f6f4",
+    "Glass": "#9cc4d4",
+    "Door - Glazing": "#9cc4d4",
+    "Door - Panel": "#a9744a",
+    "Door - Architrave": "#e9e4da",
+    "Door - Frame/Mullion": "#d9c39c",
+    "Metal - Chrome": "#aeb4b6",
+    "Door Handle": "#8f9698",
+    "Door Handle - Aluminium": "#8f9698"
+  }
+}

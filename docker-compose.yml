@@ -1,0 +1,44 @@
+# The house viewer's service on the Raspberry Pi. See docs/pi-setup.md.
+# It joins the dashboard's Docker network, so the dashboard's Cloudflare tunnel can reach it.
+name: house-viewer
+
+services:
+  # Keep this name different from every service in the dashboard. On the shared network a second
+  # "api" would receive some of the dashboard's requests.
+  house-api:
+    build: ./api
+    image: house-viewer/api
+    restart: unless-stopped
+    environment:
+      TZ: Europe/London
+      ACCESS_TEAM_URL: ${ACCESS_TEAM_URL:?set ACCESS_TEAM_URL in .env}
+      HOUSE_AUD: ${HOUSE_AUD:?set HOUSE_AUD in .env}
+      API_AUD: ${API_AUD:?set API_AUD in .env}
+      WORKER_CLIENT_ID: ${WORKER_CLIENT_ID:?set WORKER_CLIENT_ID in .env}
+      ADMINS: ${ADMINS:?set ADMINS in .env}
+      EDITORS: ${EDITORS:-}
+      DATA_DIR: /data
+      BACKUP_DIR: /backups
+    volumes:
+      # Without the SSD these folders don't exist and the service won't start. Docker would
+      # otherwise make empty ones on the SD card and the documents would seem to be gone.
+      - { type: bind, source: "${SSD_DIR:?set SSD_DIR in .env}/data", target: /data, bind: { create_host_path: false } }
+      - { type: bind, source: "${SSD_DIR}/backups", target: /backups, bind: { create_host_path: false } }
+    # No ports: only the tunnel's network can reach it.
+    networks: [home]
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    logging:
+      driver: local
+      options: { max-size: 10m, max-file: '3' }
+
+networks:
+  home:
+    name: home # made by the dashboard's docker-compose.yml
+    external: true
