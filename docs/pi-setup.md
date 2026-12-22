@@ -9,8 +9,8 @@ person -> Access (house.deyan.uk) -> Cloudflare Worker -> Access (house-api.deya
 
 ## 1. GitHub
 
-The repository is **public**. The house model, `.env`, documents and videos never go in it: see
-`.gitignore`, and check `git status` before every commit.
+The repository is **public**. The Revit model is in it; `.env`, documents, room scans and videos never
+are. Check `git status` before every commit.
 
 ## 2. Cloudflare sign-in (Zero Trust)
 
@@ -65,19 +65,22 @@ bash scripts/backup.sh && bash scripts/install-backup.sh
 
 ## 4. The website
 
-On the computer that has the house model, in `web/`:
+Cloudflare → Workers & Pages → Create application → GitHub → allow only `house-viewer`.
 
-```
-npm ci
-npx wrangler login
-npm run deploy
-npx wrangler secret put API_CLIENT_ID
-npx wrangler secret put API_CLIENT_SECRET
-```
+| Setting | Value |
+|---|---|
+| Name | `house-viewer` (must match `web/wrangler.jsonc`) |
+| Root directory | `web` |
+| Build command | `npm run build && npm test` |
+| Deploy command | `npx wrangler deploy` |
 
-`login` opens Cloudflare in the browser. `deploy` tests and builds first, stops if the model is
-missing, and makes `house.deyan.uk` itself. If a CNAME record for `house` already exists the deploy
-fails: look at what uses it before deleting it. The secrets are asked for and not shown.
+The deploy makes `house.deyan.uk` itself. If a CNAME record for `house` already exists the deploy
+fails: look at what uses it before deleting it. If it fails with a permissions error on the domain,
+run `npx wrangler login` and `npm run deploy` once from `web/` on your computer. Then in the Worker's
+Settings:
+
+- **Variables and secrets:** add two of type **Secret**: `API_CLIENT_ID` and `API_CLIENT_SECRET`.
+- **Build → Branch control:** turn preview builds off.
 
 ## 5. Check
 
@@ -90,7 +93,7 @@ fails: look at what uses it before deleting it. The secrets are asked for and no
 
 ## Updating
 
-The website: `npm run deploy` in `web/`. The Pi, only when `api/` has changed:
+The website rebuilds itself on every push to `main`. The Pi, only when `api/` has changed:
 
 ```bash
 cd /opt/house-viewer && git pull && docker compose up -d --build

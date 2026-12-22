@@ -33,15 +33,10 @@ DATA_DIR=C:/house-viewer-data DEV_USER=you@example.com ADMINS=you@example.com .v
 
 `npm test` and `npm run typecheck` in `web/`; `python -m pytest` in `api/`.
 
-## The house model is not in this repository
-
-This repository is public, so the Revit exports (`models/revit-json/`) and the files made from them
-(`web/public/models/`) are ignored by git. They stay on the owner's computer, **which needs its own
-backup of them**. Without them the code builds, but there is no house to show.
-
 ## Updating the model
 
-Replace the files in `models/revit-json/`, then run `npm run models` in `web/`. Objects are keyed by
+Replace the files in `models/revit-json/`, then run `npm run models` in `web/` **before committing**:
+this repository is public, and it also removes the project name (the address) Revit puts in each file. Objects are keyed by
 Revit `UniqueId`, which stays the same between exports unless an object is deleted and redrawn.
 The exports carry no level, so an object's floor is worked out from its height
 (`levels` in `model.config.json`).
@@ -61,7 +56,7 @@ of the database (the newest 12 are kept, however old) and every file they mentio
 ## On the Pi and Cloudflare
 
 The service runs in Docker, on the dashboard's network and through its tunnel. The website is a
-Cloudflare Worker, deployed from the owner's computer because the model is only there. Setting up, updating and restoring: [docs/pi-setup.md](docs/pi-setup.md).
+Cloudflare Worker, built from GitHub. Setting up, updating and restoring: [docs/pi-setup.md](docs/pi-setup.md).
 What's next: [docs/todo.md](docs/todo.md).
 
 Roles: `ADMINS` and `EDITORS` in the Pi's `.env`, separated by commas. Everyone else Access lets in is a viewer.

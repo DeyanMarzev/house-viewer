@@ -10,10 +10,7 @@ __pycache__/
 .claude/
 *.tsbuildinfo
 
-# This repository is public. The house model, documents and videos never go in it.
-models/revit-json/
-web/public/models/
-*.bin
+# This repository is public. Only the Revit model goes in it: no room scans, documents or videos.
 *.glb
 *.ifc
 *.rvt

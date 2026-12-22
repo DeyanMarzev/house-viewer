@@ -16,16 +16,18 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
    (each object is marked). Fine for looking and planning, not for ordering made-to-measure.
 3. **Export** only what Revit doesn't have (furniture, fittings, curtains), named per object, at the
    house model's position.
-4. **Import** as the layer "Scanned rooms", to switch on, isolate, cut and attach documents to.
+4. **Add room** in the viewer, as admin. The file goes to the Pi's SSD, behind the sign-in, and shows
+   in the layer "Scanned rooms": switch it on, isolate, cut, attach documents.
 
-**To build once**
+**To build once** (after the site is online)
 - [ ] Give each Blender object a permanent ID, so its documents survive a re-export
-- [ ] Importer for GLB files in `web/scripts/convert-models.mjs` (it reads only Revit JSON now)
+- [ ] API: admins upload, replace and remove a room (GLB); everyone signed in can load it. Included in
+      the weekly backup. Uploads are 25 MB at most now, and Cloudflare stops them at 100 MB
+- [ ] Viewer: the Add room screen, and load each room only when it's switched on, so phones stay fast
 - [ ] Textures: the viewer has flat colours only, so rooms would look plainer than in Blender
-- [ ] Reduce detail so phones stay fast; load each room only when it's switched on
 - [ ] Try all of it with one room first
 
-Family may recognise private things in a filmed room. The videos and models stay off GitHub.
+Room scans, photos and videos never go on GitHub.
 
 ## Later
 - [ ] Live sensor readings from the dashboard

@@ -9,8 +9,7 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",
     "test": "vitest run",
-    "check-model": "node -e \"require('node:fs').accessSync('dist/models/manifest.json')\"",
-    "deploy": "npm run build && npm test && npm run check-model && wrangler deploy"
+    "deploy": "npm run build && npm test && wrangler deploy"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.8",

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contains, everything, floorRegion, intersect, moveSide, overlaps, union, type Region } from '../src/viewer/region';
 import { elementName, type Manifest } from '../src/viewer/types';
@@ -42,15 +42,17 @@ describe('visibility', () => {
     expect(lookOf(door, { ...none, isolated: new Set(['d']), hidden: new Set(['d']) })).toBe('hidden'));
 });
 
-// The house model is private and not in the repository (README).
-describe.runIf(existsSync('public/models/manifest.json'))('converted models', () => {
-  const m = (existsSync('public/models/manifest.json')
-    ? JSON.parse(readFileSync('public/models/manifest.json', 'utf8')) : { elements: [], layers: [] }) as Manifest;
+describe('converted models', () => {
+  const m = JSON.parse(readFileSync('public/models/manifest.json', 'utf8')) as Manifest;
   it('keeps every object from Revit, each with its own ID', () => {
     const source = m.layers.length && ['structure', 'Finishes', 'Plumbing', 'Sensors', 'Landscape', 'AdjacentBuildings']
       .flatMap((f) => JSON.parse(readFileSync(`../models/revit-json/House_${f}.json`, 'utf8')).Elements as { UniqueId: string }[]);
     expect(new Set(m.elements.map((e) => e.uid))).toEqual(new Set((source || []).map((e) => e.UniqueId)));
     expect(new Set(m.elements.map((e) => e.uid)).size).toBe(m.elements.length);
+  });
+  it('has no project name in the Revit exports: the repository is public', () => {
+    for (const f of readdirSync('../models/revit-json'))
+      expect(JSON.parse(readFileSync(`../models/revit-json/${f}`, 'utf8')).DocumentTitle, `${f}: run npm run models`).toBe('House');
   });
   it('writes files of exactly the size the viewer expects', () => {
     for (const l of m.layers)

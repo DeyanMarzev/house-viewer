@@ -13,10 +13,15 @@ const out = join(root, 'web/public/models');
 const cfg = JSON.parse(readFileSync(join(root, 'models/model.config.json'), 'utf8'));
 mkdirSync(out, { recursive: true });
 
-const sources = cfg.layers.map((l) => ({
-  ...l,
-  data: JSON.parse(readFileSync(join(root, 'models/revit-json', l.file), 'utf8')),
-}));
+/** The repository is public, and Revit puts the project's name (an address, a user) in every export. */
+function withoutPersonalDetails(path) {
+  const text = readFileSync(path, 'utf8');
+  const clean = text.replace(/("DocumentTitle"\s*:\s*)"(?:[^"\\]|\\.)*"/g, '$1"House"').replaceAll('"AKT_', '"');
+  if (clean !== text) writeFileSync(path, clean);
+  return JSON.parse(clean);
+}
+
+const sources = cfg.layers.map((l) => ({ ...l, data: withoutPersonalDetails(join(root, 'models/revit-json', l.file)) }));
 
 // One shared origin, so separately exported layers always line up.
 let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
