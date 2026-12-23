@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DocumentList from './components/DocumentList.vue';
 import ObjectDetails from './components/ObjectDetails.vue';
 import ObjectList from './components/ObjectList.vue';
@@ -12,7 +12,8 @@ const viewer = useViewer();
 const { status, error, progress, hovered, floor, cut, level, box, changed, selection, multi, view, manifest, listOpen } = viewer;
 const canvas = ref<HTMLCanvasElement>();
 const docs = useDocs();
-const { me, items } = docs;
+const { me, items, rooms } = docs;
+watch([rooms, () => status.value === 'ready'], ([list, ready]) => { if (ready) viewer.setRooms(list ?? []); });
 const tab = ref<'objects' | 'documents'>('objects');
 const summary = computed(() => {
   if (!view.isolated) return '';

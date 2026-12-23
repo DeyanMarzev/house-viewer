@@ -1,25 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { Docs } from '../useDocs';
-import { elementName, type HouseElement } from '../viewer/types';
+import { byCategory, elementName } from '../viewer/types';
 import type { Viewer } from '../viewer/useViewer';
+import CategoryTree from './CategoryTree.vue';
+import RoomList from './RoomList.vue';
 
 const props = defineProps<{ viewer: Viewer; docs: Docs }>();
 const v = props.viewer;
 const query = ref('');
-const open = ref(new Set<string>());
 const LIMIT = 80;
 
 const groups = computed(() =>
-  (v.manifest.value?.layers ?? []).map((layer) => {
-    const cats = new Map<string, HouseElement[]>();
-    for (const e of v.manifest.value!.elements)
-      if (e.layer === layer.id) cats.set(e.category, [...(cats.get(e.category) ?? []), e]);
-    return {
-      layer,
-      count: [...cats.values()].reduce((n, c) => n + c.length, 0),
-      cats: [...cats].map(([name, items]) => ({ name, items, key: `${layer.id}/${name}` })).sort((a, b) => b.items.length - a.items.length),
-    };
+  (v.manifest.value?.layers ?? []).filter((l) => !l.id.startsWith('room:')).map((layer) => {
+    const cats = byCategory(v.manifest.value!.elements, layer.id);
+    return { layer, count: cats.reduce((n, c) => n + c.items.length, 0), cats };
   }),
 );
 
@@ -32,11 +27,6 @@ const results = computed(() => {
   });
 });
 
-function toggle(key: string) {
-  const next = new Set(open.value);
-  if (!next.delete(key)) next.add(key);
-  open.value = next;
-}
 const add = (e: MouseEvent) => e.ctrlKey || e.metaKey || v.multi.value;
 </script>
 
@@ -62,22 +52,9 @@ const add = (e: MouseEvent) => e.ctrlKey || e.metaKey || v.multi.value;
         <input type="checkbox" :checked="!v.view.layersOff.has(g.layer.id)" @change="v.toggleLayer(g.layer.id)" />
         <span class="name">{{ g.layer.name }}</span><span class="id">{{ g.count }}</span>
       </label>
-      <template v-for="c in g.cats" :key="c.key">
-        <div class="row cat">
-          <button class="fold" :aria-expanded="open.has(c.key)" @click="toggle(c.key)">
-            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 7 5 3 8.5" /></svg>
-            <span class="name">{{ c.name }}</span><span class="id">{{ c.items.length }}</span>
-          </button>
-          <button class="link" :aria-label="`Select all ${c.name}`" @click="v.selectMany(c.items)">Select</button>
-        </div>
-        <template v-if="open.has(c.key)">
-          <button
-            v-for="e in c.items" :key="e.uid" class="row item" :class="{ on: v.selection.value.has(e.uid) }"
-            @click="v.goTo(e.uid, add($event))"
-          ><span class="name">{{ elementName(e) }}</span><span v-if="docs.count(e)" class="has" :title="`${docs.count(e)} attached`">{{ docs.count(e) }}</span><span class="id">{{ e.revitId }}</span></button>
-        </template>
-      </template>
+      <CategoryTree :cats="g.cats" :viewer="viewer" :docs="docs" />
     </section>
+    <RoomList v-if="!results && docs.rooms.value" :viewer="viewer" :docs="docs" />
   </div>
 </template>
 
@@ -88,16 +65,12 @@ const add = (e: MouseEvent) => e.ctrlKey || e.metaKey || v.multi.value;
 .id { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .layer { font-weight: 600; margin-top: 8px; cursor: pointer; }
 .layer input { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
-.cat { padding: 0 8px 0 0; }
-.fold { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; min-height: 34px; padding: 0 4px 0 12px; border-radius: 7px; text-align: left; color: var(--text-secondary); }
-.fold svg { width: 10px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.fold[aria-expanded='true'] svg { transform: rotate(90deg); }
 .has { flex: none; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--nav-bg); color: var(--text); font-size: 12px; text-align: center; }
 .item { padding-left: 34px; color: var(--text-secondary); }
-.fold:hover, .item:hover { background: var(--nav-bg); }
+.item:hover { background: var(--nav-bg); }
 .item.on { background: var(--accent); color: var(--on-accent); }
 .item.on .id { color: inherit; }
 .found { display: flex; justify-content: space-between; padding: 4px 8px 8px; color: var(--text-muted); font-size: 13px; }
 .more { padding: 8px; color: var(--text-muted); font-size: 13px; margin: 0; }
-@media (pointer: coarse) { .row, .fold { min-height: 44px; } }
+@media (pointer: coarse) { .row { min-height: 44px; } }
 </style>

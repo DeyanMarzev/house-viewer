@@ -14,18 +14,15 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
    are placed from the video. This is modelling guided by the video, not an automatic scan: in the
    first test, what was measured is good to about 1 to 6 cm, and the rest is estimated or guessed
    (each object is marked). Fine for looking and planning, not for ordering made-to-measure.
-3. **Export** only what Revit doesn't have (furniture, fittings, curtains), named per object, at the
-   house model's position.
-4. **Add room** in the viewer, as admin. The file goes to the Pi's SSD, behind the sign-in, and shows
-   in the layer "Scanned rooms": switch it on, isolate, cut, attach documents.
+3. **Export** what Revit doesn't have (furniture, fittings, curtains) as a `.glb`:
+   `blender -b ROOM.blend -P tools/export_room.py -- ROOM.json ROOM.glb`. The top of that script
+   explains `ROOM.json`, which stays with the `.blend`. The script lines the room up by its Revit
+   walls and gives every object a permanent ID, so documents survive a new export.
+4. **Add room** in the viewer, as admin: Browse, Objects, Scanned rooms. The file goes to the Pi's
+   SSD, behind the sign-in, and into the weekly backup. Adding the same room again replaces it.
 
-**To build once** (after the site is online)
-- [ ] Give each Blender object a permanent ID, so its documents survive a re-export
-- [ ] API: admins upload, replace and remove a room (GLB); everyone signed in can load it. Included in
-      the weekly backup. Uploads are 25 MB at most now, and Cloudflare stops them at 100 MB
-- [ ] Viewer: the Add room screen, and load each room only when it's switched on, so phones stay fast
-- [ ] Textures: the viewer has flat colours only, so rooms would look plainer than in Blender
-- [ ] Try all of it with one room first
+**Later**
+- [ ] Real floor and wall finishes: only objects are exported, so walls and floors keep Revit's colours
 
 Room scans, photos and videos never go on GitHub.
 

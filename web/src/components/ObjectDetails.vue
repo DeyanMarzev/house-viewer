@@ -21,8 +21,8 @@ const facts = computed(() => {
     ['Layer', layer?.name],
     ['Floor', man.levels.find((l) => l.id === e.level)?.name],
     ['Material', e.materials.join(', ')],
-    ['Revit ID', String(e.revitId)],
-    ['Exported', layer && new Date(layer.exported).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })],
+    ['Revit ID', e.revitId === null ? undefined : String(e.revitId)],
+    [e.revitId === null ? 'Added' : 'Exported', layer && new Date(layer.exported).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })],
   ].filter((f): f is [string, string] => !!f[1]);
 });
 const size = computed(() => {

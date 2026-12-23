@@ -1,7 +1,7 @@
 """Weekly backup, run by scripts/backup.sh. Saves nothing new if nothing has changed.
 
 BACKUP_DIR/db/house-<date>.db   complete, checked databases, one for each week with changes
-BACKUP_DIR/files/               every uploaded file (they never change once saved)
+BACKUP_DIR/files/               every uploaded file and room (they never change once saved)
 
 To restore: stop the service, copy a database to DATA_DIR/house.db (delete house.db-wal and
 house.db-shm if they are there), copy files/ to DATA_DIR/files, start the service.
@@ -18,6 +18,14 @@ from itertools import zip_longest
 from pathlib import Path
 
 from config import Settings
+
+
+def mentioned(db: sqlite3.Connection) -> dict[str, int]:
+    """Every file a database needs, with its size. Copies made before rooms existed have no such table."""
+    found = dict(db.execute("SELECT id, size FROM items WHERE kind = 'file'").fetchall())
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rooms'").fetchone():
+        found |= dict(db.execute("SELECT file, size FROM rooms").fetchall())
+    return found
 
 
 def same(a: Path, b: Path) -> bool:
@@ -53,7 +61,7 @@ def run(s: Settings, today: date | None = None) -> Path | None:
         b.execute("PRAGMA journal_mode = DELETE")
         if b.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("The database copy is damaged")
-        wanted = {r[0]: r[1] for r in b.execute("SELECT id, size FROM items WHERE kind = 'file'")}
+        wanted = mentioned(b)
     part.chmod(0o600)
 
     for item_id, size in wanted.items():
@@ -62,9 +70,9 @@ def run(s: Settings, today: date | None = None) -> Path | None:
             continue
         original = source / "files" / item_id
         if not original.is_file():
-            # Only fine if it was deleted for good since the copy above was taken.
+            # Only fine if it was deleted or replaced since the copy above was taken.
             with closing(sqlite3.connect(source / "house.db", timeout=30)) as now:
-                if now.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
+                if item_id in mentioned(now):
                     raise RuntimeError(f"File {item_id} is missing")
             continue
         tmp = files / f"{item_id}.part"
@@ -92,7 +100,7 @@ def tidy(dbs: Path, files: Path, count: int) -> None:
     keep: set[str] = set()
     for f in copies[-count:]:
         with closing(sqlite3.connect(f)) as db:
-            keep |= {r[0] for r in db.execute("SELECT id FROM items WHERE kind = 'file'")}
+            keep |= set(mentioned(db))
     for f in files.iterdir():
         if f.name not in keep:
             f.unlink()

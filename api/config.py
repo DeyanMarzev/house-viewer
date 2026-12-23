@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     # The database and uploaded files. On the Pi: a folder on the SSD.
     DATA_DIR: str = "/data/house-viewer"
     MAX_FILE_MB: int = 25
+    # A scanned room. Cloudflare refuses anything over 100 MB.
+    MAX_ROOM_MB: int = 90
     # Uploads stop while the disk has less than this free, so the Pi's other apps keep working.
     MIN_FREE_MB: int = 1024
 

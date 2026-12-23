@@ -19,15 +19,19 @@ const byType = computed(() => {
 });
 const targets = (i: Item): HouseElement[] =>
   i.target_kind === 'type' ? byType.value.get(i.target_key) ?? [] : [viewer.byUid.value.get(i.target_key)].filter((e) => !!e);
+const away = (i: Item) => (i.target_kind === 'object' && !targets(i).length ? viewer.roomOf(i.target_key) : undefined);
 const where = (i: Item) => {
   const t = targets(i);
+  // In a scanned room that hasn't been opened yet.
+  const room = away(i);
+  if (room) return `${room.objects.find((o) => o.uid === i.target_key)!.name}, ${room.name}`;
   if (!t.length) return 'Its object is no longer in the model';
   return i.target_kind === 'type' ? `${elementName(t[0]!)}, all ${t.length}` : elementName(t[0]!);
 };
 const list = computed(() => {
   const words = query.value.toLowerCase().split(/\s+/).filter(Boolean);
   return (showBin.value ? docs.binned.value : docs.items.value)
-    .map((i) => ({ i, lost: !targets(i).length, where: where(i) }))
+    .map((i) => ({ i, lost: !targets(i).length && !away(i), where: where(i) }))
     .filter(({ i, where: w }) => words.every((q) => `${i.title} ${i.body ?? ''} ${i.url ?? ''} ${w}`.toLowerCase().includes(q)))
     .sort((a, b) => Number(b.lost) - Number(a.lost) || (showBin.value ? 0 : a.i.title.localeCompare(b.i.title)));
 });
@@ -36,7 +40,7 @@ const only = computed(() => (viewer.selected.value.length === 1 ? viewer.selecte
 function go(i: Item) {
   const t = targets(i);
   if (i.target_kind === 'type') viewer.selectMany(t);
-  else if (t[0]) viewer.goTo(t[0].uid);
+  else void viewer.goTo(i.target_key);
 }
 async function run(job: () => Promise<unknown>) {
   error.value = '';

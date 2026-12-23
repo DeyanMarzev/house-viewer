@@ -2,6 +2,7 @@ import CameraControls from 'camera-controls';
 import * as THREE from 'three';
 import { Outline } from './Outline';
 import { contains, everything, moveSide, overlaps, type Region } from './region';
+import type { RoomPart } from './room';
 import type { HouseElement, Manifest, Vec3 } from './types';
 import type { Look } from './visibility';
 
@@ -172,6 +173,37 @@ export class HouseScene {
       }
       progress(++done, manifest.layers.length);
     }));
+    this.buildCaps();
+    this.solidDirty = this.dirty = true;
+  }
+
+  /** Adds a scanned room's objects. They behave like any other object from then on. */
+  addRoom(parts: RoomPart[]): void {
+    for (const { el, geometry, materials, color } of parts) {
+      let cut = this.materialColors.indexOf(color);
+      if (cut < 0) cut = this.materialColors.push(color) - 1;
+      for (const m of materials) m.clippingPlanes = this.planes;
+      const mesh = new THREE.Mesh(geometry, materials);
+      mesh.name = el.uid;
+      mesh.matrixAutoUpdate = false;
+      this.house.add(mesh);
+      this.items.set(el.uid, { el, mesh, full: materials, look: 'shown', cut });
+    }
+    this.buildCaps();
+    this.solidDirty = this.dirty = true;
+  }
+
+  removeLayer(id: string): void {
+    for (const [uid, { el, mesh, full }] of this.items) {
+      if (el.layer !== id) continue;
+      this.house.remove(mesh);
+      mesh.geometry.dispose();
+      for (const m of full) {
+        (m as THREE.MeshStandardMaterial).map?.dispose();
+        m.dispose();
+      }
+      this.items.delete(uid);
+    }
     this.buildCaps();
     this.solidDirty = this.dirty = true;
   }

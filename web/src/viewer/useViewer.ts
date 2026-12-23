@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import { HouseScene } from './HouseScene';
 import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
+import { download, type Room } from '../api';
 import { elementName, type HouseElement, type Manifest } from './types';
 import { lookOf, type Visibility } from './visibility';
 
@@ -89,12 +90,16 @@ export function useViewer() {
   }
   watch(theme, applyTheme);
 
+  function applyLooks() {
+    const now: Visibility = { ...(view as Omit<Visibility, 'cutAway'>), cutAway: cutAway.value };
+    scene?.setLooks((e) => lookOf(e, now));
+  }
+
   const cutAway = computed(() => new Set(
     floor.value || box.value ? manifest.value?.layers.filter((l) => l.hideWhenCut).map((l) => l.id) : [],
   ));
   watch([view, () => [...cutAway.value].join()], () => {
-    const now: Visibility = { ...(view as Omit<Visibility, 'cutAway'>), cutAway: cutAway.value };
-    scene?.setLooks((e) => lookOf(e, now));
+    applyLooks();
     refreshSelection();
   });
   watch([region, box], () => scene?.setSection(region.value, box.value));
@@ -107,7 +112,7 @@ export function useViewer() {
 
   function openHash() {
     const uid = uidFromHash();
-    if (uid && byUid.value.has(uid) && !selection.value.has(uid)) goTo(uid);
+    if (uid && !selection.value.has(uid)) void goTo(uid);
   }
 
   function pick(uid: string | null, add = false) {
@@ -134,9 +139,101 @@ export function useViewer() {
     }
   }
 
-  function goTo(uid: string, add = false) {
+  // ---- Scanned rooms: only loaded when someone wants to see one ----
+  const rooms = shallowRef<Room[]>([]);
+  const roomState = reactive(new Map<string, 'loading' | string>());
+  const roomLayer = (r: Pick<Room, 'id'>) => `room:${r.id}`;
+  const roomLoaded = (r: Room) => !!manifest.value?.layers.some((l) => l.id === roomLayer(r));
+  const loading = new Map<string, Promise<void>>();
+
+  function openRoom(r: Room): Promise<void> {
+    if (roomLoaded(r)) return Promise.resolve();
+    let job = loading.get(r.file);
+    if (!job) {
+      job = fetchRoom(r).finally(() => loading.delete(r.file));
+      loading.set(r.file, job);
+    }
+    return job;
+  }
+
+  async function fetchRoom(r: Room) {
+    roomState.set(r.id, 'loading');
+    try {
+      const [{ readRoom }, data] = await Promise.all([import('./room'), download(`/rooms/${r.id}/${r.file}`)]);
+      const m = manifest.value;
+      if (!m || !scene) return;
+      const { parts, layer } = await readRoom(data, r, roomLayer(r), m);
+      // Closed, removed or replaced while it was loading.
+      if (!scene || !rooms.value.some((x) => x.file === r.file)) return;
+      scene.addRoom(parts);
+      const now = manifest.value!;
+      manifest.value = { ...now, layers: [...now.layers, layer], elements: [...now.elements, ...parts.map((p) => p.el)] };
+      applyLooks();
+      roomState.delete(r.id);
+    } catch (e) {
+      roomState.set(r.id, e instanceof Error ? e.message : String(e));
+    } finally {
+      if (roomState.get(r.id) === 'loading') roomState.delete(r.id);
+    }
+  }
+
+  function closeRoom(id: string) {
+    const layer = roomLayer({ id });
+    const m = manifest.value;
+    if (!m?.layers.some((l) => l.id === layer)) return;
+    const gone = new Set(m.elements.filter((e) => e.layer === layer).map((e) => e.uid));
+    selection.value = new Set([...selection.value].filter((u) => !gone.has(u)));
+    if (hovered.value && gone.has(hovered.value.el.uid)) hovered.value = null;
+    if (view.isolated && [...view.isolated].every((u) => gone.has(u))) view.isolated = null;
+    scene?.setHover(null);
+    scene?.removeLayer(layer);
+    manifest.value = { ...m, layers: m.layers.filter((l) => l.id !== layer), elements: m.elements.filter((e) => e.layer !== layer) };
+    applyLooks();
+  }
+
+  /** Called whenever the list from the Pi changes. A replaced room that was open is opened again. */
+  function setRooms(list: Room[]) {
+    const before = rooms.value;
+    rooms.value = list;
+    for (const old of before) {
+      const now = list.find((r) => r.id === old.id);
+      if (now?.file === old.file) continue;
+      const open = roomLoaded(old);
+      closeRoom(old.id);
+      if (now && open) void openRoom(now);
+    }
+    if (status.value === 'ready') openHash();
+  }
+
+  const roomOf = (uid: string) => rooms.value.find((r) => r.objects.some((o) => o.uid === uid));
+
+  async function toggleRoom(r: Room) {
+    if (roomLoaded(r)) toggleLayer(roomLayer(r));
+    else await showRoom(r);
+  }
+  async function showRoom(r: Room) {
+    view.layersOff.delete(roomLayer(r));
+    await openRoom(r);
+    const all = manifest.value?.elements.filter((e) => e.layer === roomLayer(r)) ?? [];
+    const around = union(all);
+    if (!around || !openUp(all[0]!.level)) return;
+    scene?.fitRegion({ min: around.min, max: [around.max[0], cut.value, around.max[2]] });
+  }
+
+  /** Cuts the house open at a floor, unless it is already cut: a room can't be seen from outside. */
+  function openUp(id: string | null, height = 0): boolean {
+    if (!id || floor.value || box.value || view.isolated) return false;
+    showFloor(id);
+    if (level.value) cut.value = Math.min(level.value.to, Math.max(cut.value, height + 0.05));
+    return true;
+  }
+
+  async function goTo(uid: string, add = false) {
+    const room = byUid.value.has(uid) ? undefined : roomOf(uid);
+    if (room && status.value === 'ready') await openRoom(room);
     const el = byUid.value.get(uid);
     if (!el) return;
+    if (el.layer.startsWith('room:')) openUp(el.level, el.max[1]);
     reveal([el]);
     pick(uid, add);
     if (!add) scene?.fit([uid]);
@@ -210,6 +307,7 @@ export function useViewer() {
 
   return {
     manifest, status, error, progress, selection, selected, hovered, multi, view, floor, cut, level, box, changed, byUid, listOpen,
+    rooms, roomState, roomLoaded, roomLayer, roomOf, setRooms, toggleRoom, showRoom,
     start, dispose, pick, goTo, selectMany, isolate, hide, showFloor, toggleBox, showAll, home, top, toggleLayer,
     fitSelection: () => scene?.fit([...selection.value]),
     name: elementName,

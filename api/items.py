@@ -1,8 +1,6 @@
 """Links, files and notes attached to the model."""
 from __future__ import annotations
 
-import os
-import uuid
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -13,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from auth import User, require
 from store import Conflict, NotFound, Store
+from uploads import first_bytes, incoming
 
 router = APIRouter()
 Editor = Annotated[User, Depends(require("editor"))]
@@ -151,39 +150,16 @@ async def upload(
     target_key: Annotated[Key, Query()],
     name: Annotated[Title, Query()],
 ) -> dict[str, Any]:
-    """The request body is the file itself. Read in pieces, so a big one can't fill the memory."""
-    limit = db.settings.MAX_FILE_MB * 1024 * 1024
-    too_big = HTTPException(413, f"That file is over {db.settings.MAX_FILE_MB} MB")
-    declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        raise too_big
-    if not db.space_left():
-        raise HTTPException(507, "The Pi is nearly out of space, so nothing was saved")
     # The name is only a label; it never decides where the file goes.
     name = name.replace("\\", "/").rsplit("/", 1)[-1].strip() or "file"
-    tmp = db.incoming / uuid.uuid4().hex
-    size = 0
-    start = b""
-    try:
-        with open(tmp, "xb") as f:
-            async for chunk in request.stream():
-                size += len(chunk)
-                if size > limit:
-                    raise too_big
-                if len(start) < 16:
-                    start += chunk[:16]
-                await run_in_threadpool(f.write, chunk)
-            f.flush()
-            await run_in_threadpool(os.fsync, f.fileno())
-        mime = file_type(start)
+    async with incoming(request, db, db.settings.MAX_FILE_MB) as (tmp, size):
+        mime = file_type(await run_in_threadpool(first_bytes, tmp))
         if not mime:
             raise HTTPException(415, "Only PDF, JPEG, PNG and WebP files can be added")
         return await run_in_threadpool(
             db.add, user.email, tmp, target_kind=target_kind, target_key=target_key, kind="file",
             title=name, file_name=name, mime=mime, size=size,
         )
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 @router.get("/files/{item_id}")

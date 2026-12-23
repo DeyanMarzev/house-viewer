@@ -2,12 +2,14 @@ export type Vec3 = [number, number, number];
 
 export interface Level { id: string; name: string; elevation: number; /** The highest it can be cut: just under the ceiling. */ to: number }
 export interface Layer {
+  /** Rooms are layers too, with the id "room:…". */
   id: string; name: string; context: boolean; hideWhenCut: boolean; exported: string; vertexCount: number; indexCount: number;
 }
 export interface MaterialDef { name: string | null; color: string; opacity: number }
 export interface HouseElement {
   uid: string;
-  revitId: number;
+  /** Objects in scanned rooms have none. */
+  revitId: number | null;
   layer: string;
   category: string;
   family: string | null;
@@ -32,4 +34,20 @@ export function elementName(e: Pick<HouseElement, 'type' | 'family' | 'category'
   if (!e.type) return family || e.category;
   const onlySize = !/[a-z]/i.test(e.type.replace(/\d+(\.\d+)?|mm|cm|dia|x/gi, ''));
   return onlySize && family ? `${family} ${e.type}` : e.type;
+}
+
+/** The floor something stands on, by its underside. */
+export const levelAt = (bottom: number, levels: Level[]): string | null =>
+  (levels.findLast((l) => bottom >= l.elevation - 0.4) ?? levels[0])?.id ?? null;
+
+export interface Category { key: string; name: string; items: HouseElement[] }
+export function byCategory(all: HouseElement[], layer: string): Category[] {
+  const cats = new Map<string, HouseElement[]>();
+  for (const e of all) {
+    if (e.layer !== layer) continue;
+    const items = cats.get(e.category);
+    if (items) items.push(e);
+    else cats.set(e.category, [e]);
+  }
+  return [...cats].map(([name, items]) => ({ name, items, key: `${layer}/${name}` })).sort((a, b) => b.items.length - a.items.length);
 }

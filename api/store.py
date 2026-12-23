@@ -2,6 +2,8 @@
 
 An item (link, file or note) belongs to one object (its Revit UniqueId) or to every object of
 one Revit type. Deleting moves it to the bin; every change keeps the previous version in history.
+
+A room is a 3D file with its own objects, shown over the house. Uploading it again replaces it.
 """
 from __future__ import annotations
 
@@ -40,6 +42,16 @@ SCHEMA = [
         before TEXT
     );
     CREATE INDEX history_item ON history (item_id);
+    """,
+    """
+    CREATE TABLE rooms (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        objects TEXT NOT NULL,
+        file TEXT NOT NULL UNIQUE,
+        size INTEGER NOT NULL,
+        updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+    );
     """,
 ]
 EDITABLE = {"title", "url", "body", "target_kind", "target_key"}
@@ -173,3 +185,38 @@ class Store:
             db.execute("UPDATE history SET before = NULL WHERE item_id = ?", (item_id,))
             self._log(db, item_id, who, "deleted", None)
         self.file(item_id).unlink(missing_ok=True)
+
+    # ---- Rooms ----------------------------------------------------------------
+
+    def rooms(self) -> list[dict[str, Any]]:
+        with self.db() as db:
+            rows = db.execute("SELECT * FROM rooms ORDER BY name, id")
+            return [{**dict(r), "objects": json.loads(r["objects"])} for r in rows]
+
+    def put_room(self, who: str, upload: Path, room_id: str, name: str, objects: list[dict[str, str]], size: int) -> dict[str, Any]:
+        """Every upload gets a new file name, so a file never changes once saved."""
+        file = uuid.uuid4().hex
+        os.replace(upload, self.file(file))
+        try:
+            with self.db() as db:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT file FROM rooms WHERE id = ?", (room_id,)).fetchone()
+                db.execute("REPLACE INTO rooms (id, name, objects, file, size, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (room_id, name, json.dumps(objects), file, size, now(), who))
+                self._log(db, room_id, who, "room replaced" if old else "room added", None)
+        except BaseException:
+            self.file(file).unlink(missing_ok=True)
+            raise
+        if old:
+            self.file(old["file"]).unlink(missing_ok=True)
+        return next(r for r in self.rooms() if r["id"] == room_id)
+
+    def remove_room(self, who: str, room_id: str) -> None:
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT file FROM rooms WHERE id = ?", (room_id,)).fetchone()
+            if old is None:
+                raise NotFound
+            db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+            self._log(db, room_id, who, "room removed", None)
+        self.file(old["file"]).unlink(missing_ok=True)

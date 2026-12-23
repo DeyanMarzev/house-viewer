@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef } from 'vue';
-import { ApiError, call, upload, type Item, type Me, type Target } from './api';
+import { ApiError, call, upload, uploadRoom, type Item, type Me, type Room, type Target } from './api';
 import type { HouseElement } from './viewer/types';
 
 export const typeKey = (e: Pick<HouseElement, 'category' | 'family' | 'type'>) => [e.category, e.family ?? '', e.type ?? ''].join('|');
@@ -15,6 +15,8 @@ export function useDocs() {
   const me = ref<Me | null>(null);
   const items = shallowRef<Item[]>([]);
   const binned = shallowRef<Item[]>([]);
+  /** Null while the Pi has no rooms service, e.g. before it has been updated. */
+  const rooms = shallowRef<Room[] | null>(null);
   const state = ref<'loading' | 'ready' | 'offline' | 'signedOut'>('loading');
 
   const byTarget = computed(() => {
@@ -27,9 +29,12 @@ export function useDocs() {
 
   async function load() {
     try {
-      const [who, all] = await Promise.all([call<Me>('GET', '/me'), call<Item[]>('GET', '/items')]);
+      const [who, all, scans] = await Promise.all([
+        call<Me>('GET', '/me'), call<Item[]>('GET', '/items'), call<Room[]>('GET', '/rooms').catch(() => null),
+      ]);
       me.value = who;
       items.value = all;
+      rooms.value = scans;
       state.value = 'ready';
     } catch (e) {
       state.value = e instanceof ApiError && e.reason === 'signedOut' ? 'signedOut' : 'offline';
@@ -43,7 +48,7 @@ export function useDocs() {
   const drop = (i: Item) => { items.value = items.value.filter((x) => x.id !== i.id); };
 
   return {
-    me, items, binned, state, canEdit, isAdmin, load,
+    me, items, binned, rooms, state, canEdit, isAdmin, load,
     on: (t: Target) => byTarget.value.get(id(t)) ?? [],
     /** How many things are attached to an object, directly or through its type. */
     count: (e: HouseElement) => (byTarget.value.get(`object:${e.uid}`)?.length ?? 0) + (byTarget.value.get(`type:${typeKey(e)}`)?.length ?? 0),
@@ -55,6 +60,15 @@ export function useDocs() {
       put(await call<Item>('PATCH', `/items/${i.id}`, { version: i.version, ...fields }));
     },
     async remove(i: Item) { await call('DELETE', `/items/${i.id}`); drop(i); },
+    async addRoom(file: File) {
+      const r = await uploadRoom(file);
+      rooms.value = [...(rooms.value ?? []).filter((x) => x.id !== r.id), r].sort((a, b) => a.name.localeCompare(b.name));
+      return r;
+    },
+    async removeRoom(r: Room) {
+      await call('DELETE', `/rooms/${r.id}`);
+      rooms.value = (rooms.value ?? []).filter((x) => x.id !== r.id);
+    },
     async loadBin() { binned.value = await call<Item[]>('GET', '/bin'); },
     async restore(i: Item) {
       put(await call<Item>('POST', `/bin/${i.id}/restore`));

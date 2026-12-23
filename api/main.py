@@ -7,6 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, FastAPI
 
 import items
+import rooms
 from auth import AccessVerifier, KeySource, User, current_user
 from config import Settings
 from store import Store
@@ -32,6 +33,7 @@ def create_app(settings: Settings | None = None, keys: KeySource | None = None) 
         return {"email": user.email, "role": user.role}
 
     private.include_router(items.router)
+    private.include_router(rooms.router)
     app.include_router(private)
 
     @app.middleware("http")
