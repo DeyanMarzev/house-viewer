@@ -1,6 +1,7 @@
 import CameraControls from 'camera-controls';
 import * as THREE from 'three';
 import { Daylight } from './daylight';
+import { Doors, type Leaf } from './doors';
 import { Outline } from './Outline';
 import { contains, everything, moveSide, overlaps, type Region } from './region';
 import type { RoomPart } from './room';
@@ -71,6 +72,9 @@ export class HouseScene {
   private readonly caster = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
     side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 12,
   }));
+  private readonly doorCaster = new THREE.Mesh(new THREE.BufferGeometry(), this.caster.material);
+  private readonly doors = new Doors();
+  private readonly doorIds = new Set<string>();
   private readonly general = new THREE.HemisphereLight('#f7faff', '#e2dace', LIGHT);
   private readonly backdrop = new THREE.Color('#000000');
   private shadowsDirty = true;
@@ -118,10 +122,12 @@ export class HouseScene {
     shadow.normalBias = 0.02;
     shadow.radius = 2.5;
     this.caster.material.clipShadows = true;
-    this.caster.castShadow = true;
-    this.caster.renderOrder = -1;
-    this.caster.frustumCulled = false;
-    this.scene.add(this.general, this.sun, this.sun.target, this.caster, this.house, this.caps, this.sectionBox);
+    for (const c of [this.caster, this.doorCaster]) {
+      c.castShadow = true;
+      c.renderOrder = -1;
+      c.frustumCulled = false;
+    }
+    this.scene.add(this.general, this.sun, this.sun.target, this.caster, this.doorCaster, this.house, this.caps, this.sectionBox);
 
     for (let axis = 0; axis < 3; axis++)
       for (const side of ['min', 'max'] as const) {
@@ -217,8 +223,26 @@ export class HouseScene {
       progress(++done, manifest.layers.length);
     }));
     this.aimSun(manifest);
+    this.hangDoors();
     this.buildCaps();
     this.solidDirty = this.shadowsDirty = this.dirty = true;
+  }
+
+  private hangDoors(): void {
+    const items = [...this.items.values()];
+    const walls = items.filter((i) => i.el.category === 'Walls').map((i) => i.mesh);
+    // Without a handle to go by, the hinges are taken to be next to the nearest side wall.
+    const hingeHigh = (leaf: Leaf, floor: number) => {
+      const space = (way: number) => Math.min(...[-0.4, 0.4].map((off) => {
+        const from = new THREE.Vector3(0, floor + 1, 0).setComponent(leaf.along, (leaf.lo + leaf.hi) / 2)
+          .setComponent(2 - leaf.along, (leaf.faces[0] + leaf.faces[1]) / 2 + off);
+        this.ray.set(from, AXES[leaf.along]!.clone().multiplyScalar(way));
+        return this.ray.intersectObjects(walls, false)[0]?.distance ?? Infinity;
+      }));
+      return space(1) < space(-1);
+    };
+    for (const { el, mesh } of items)
+      if (el.category === 'Doors' && this.doors.add(el, mesh.geometry, hingeHigh)) this.doorIds.add(el.uid);
   }
 
   /** The sun always shines from the same side, over an area just big enough for the house. */
@@ -391,7 +415,22 @@ export class HouseScene {
   /** What can hide something else from view: everything shown, except glass. */
   private updateSolid(): void {
     this.solidDirty = false;
-    const parts = [...this.items.values()].filter((i) => i.look === 'shown').flatMap(({ mesh, full }) =>
+    const shown = [...this.items.values()].filter((i) => i.look === 'shown');
+    const all = this.opaque(shown.filter((i) => !this.doorIds.has(i.el.uid)));
+    this.caster.geometry = all;
+    this.outline.setSolid({ all, closed: this.merge(shown.filter((i) => i.el.closed)) });
+    this.updateDoors();
+  }
+
+  /** The doors are kept apart: they are few, so they can be redone while they move. */
+  private updateDoors(): void {
+    this.doorCaster.geometry.dispose();
+    this.doorCaster.geometry = this.opaque([...this.items.values()].filter((i) => i.look === 'shown' && this.doorIds.has(i.el.uid)));
+    this.outline.setDoors(this.doorCaster.geometry);
+  }
+
+  private opaque(items: Item[]): THREE.BufferGeometry {
+    const parts = items.flatMap(({ mesh, full }) =>
       mesh.geometry.groups.filter((g) => !full[g.materialIndex!]!.transparent).map((g) => ({ mesh, ...g })));
     const pos: Float32Array[] = [];
     const idx = new Uint32Array(parts.reduce((n, p) => n + p.count, 0));
@@ -415,9 +454,7 @@ export class HouseScene {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(all, 3));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    const closed = [...this.items.values()].filter((i) => i.look === 'shown' && i.el.closed);
-    this.caster.geometry = geo;
-    this.outline.setSolid({ all: geo, closed: this.merge(closed) });
+    return geo;
   }
 
   private merge(items: Item[]): THREE.BufferGeometry {
@@ -493,6 +530,7 @@ export class HouseScene {
     if (!walker) return null;
     this.walker = null;
     this.looking = null;
+    if (this.doors.shut()) this.doorsMoved([...this.doorIds]);
     Object.assign(this.walkInput, { x: 0, y: 0, hurry: false });
     this.general.intensity = LIGHT;
     this.scene.background = this.backdrop;
@@ -517,6 +555,22 @@ export class HouseScene {
     this.renderer.setPixelRatio(Math.max(1, now - 0.25));
     this.pace = 0;
     this.fitCanvas();
+  }
+
+  private moveDoors(delta: number, { feet }: Walker): void {
+    const { x, y } = this.walkInput;
+    const size = Math.hypot(x, y) || 1;
+    const [sin, cos] = [Math.sin(this.gaze.heading), Math.cos(this.gaze.heading)];
+    const moved = this.doors.update(delta, feet, { x: (x * cos - y * sin) / size, z: (-x * sin - y * cos) / size });
+    if (moved.length) this.doorsMoved(moved);
+  }
+
+  private doorsMoved(uids: string[]): void {
+    this.updateDoors();
+    if (uids.some((uid) => uid === this.hovered || this.selection.includes(uid))) this.updateTargets();
+    // Redrawing every shadow is the slow part, so they follow once the door stands still.
+    if (!this.doors.busy) this.shadowsDirty = true;
+    this.dirty = true;
   }
 
   /** From the keys or the thumb control. */
@@ -695,6 +749,7 @@ export class HouseScene {
         this.camera.rotation.set(this.gaze.pitch, this.gaze.heading, 0);
       }
       if (moved) this.keepPace(delta);
+      this.moveDoors(delta, this.walker);
     } else moved = this.controls.update(delta);
     if (!this.shift.equals(this.shiftTo)) {
       this.shift.lerp(this.shiftTo, 1 - Math.exp(-delta / 0.12));
@@ -727,6 +782,7 @@ export class HouseScene {
     for (const i of this.items.values()) i.mesh.geometry.dispose();
     for (const g of this.capGeometry.values()) g.dispose();
     this.outline.dispose();
+    this.doorCaster.geometry.dispose();
     this.daylight.dispose();
     this.sun.dispose();
     this.renderer.dispose();

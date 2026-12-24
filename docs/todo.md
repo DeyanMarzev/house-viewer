@@ -27,7 +27,7 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
 Room scans, photos and videos never go on GitHub.
 
 ## Walking
-- [ ] Doors that open as you reach them: in Revit each door is one piece, so its leaf has to be split off
+- [ ] Doors open away from you for now: set the real swing per door, if wanted
 - [ ] Paint colour per room (one colour everywhere for now: `paint` in `models/model.config.json`)
 - [ ] Real materials: brick, floorboards, tiles
 - [ ] Contact shadows under scanned furniture (the daylight is worked out for the house alone)

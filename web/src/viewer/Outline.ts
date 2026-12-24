@@ -30,6 +30,8 @@ export class Outline {
     new THREE.BufferGeometry(),
     new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false }),
   );
+  /** The doors, which can move while the rest stands still. */
+  private readonly doors = new THREE.Mesh(this.solid.geometry, this.solid.material);
   private readonly selected = channel('#ff0000');
   private readonly hovered = channel('#00ff00');
   private planes: THREE.Plane[] = [];
@@ -71,8 +73,9 @@ export class Outline {
 
   constructor() {
     this.solid.frustumCulled = false;
-    this.solid.renderOrder = -1;
-    this.scene.add(this.solid, this.targets, this.caps);
+    this.solid.renderOrder = this.doors.renderOrder = -1;
+    this.doors.frustumCulled = false;
+    this.scene.add(this.solid, this.doors, this.targets, this.caps);
     this.quad = new FullScreenQuad(this.draw);
   }
 
@@ -87,7 +90,10 @@ export class Outline {
     this.buildCaps();
   }
 
-  /** Everything you can't see through, in one piece. */
+  /** The doors as they stand now. The caller cleans up their shape. */
+  setDoors(geometry: THREE.BufferGeometry): void { this.doors.geometry = geometry; }
+
+  /** Everything you can't see through except the doors, in one piece. */
   setSolid(shape: Shape): void {
     this.replace('solid', shape);
     this.solid.geometry = shape.all;
