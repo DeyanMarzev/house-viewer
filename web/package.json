@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "models": "node scripts/convert-models.mjs",
+    "models": "node scripts/convert-models.mjs && node scripts/bake-light.mjs",
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build",

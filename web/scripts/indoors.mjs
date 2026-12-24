@@ -59,7 +59,7 @@ export function indoorFinder(positions) {
       const long = Math.max(...edges);
       const mid = p.clone().add(q).add(r).divideScalar(3);
       if (long <= COARSE) {
-        const seen = new Set([mid, ...[p, q, r].map((k) => k.clone().lerp(mid, 0.15))].map((k) => place(k, normal)));
+        const seen = new Set([mid, ...[p, q, r].map((k) => k.clone().lerp(mid, 0.04))].map((k) => place(k, normal)));
         // Paint may run on where nobody can see it, but not into the open.
         const mixed = seen.has('in') && seen.has('out');
         const unsure = seen.has('in') && seen.size > 1 && long > COARSE / 2;

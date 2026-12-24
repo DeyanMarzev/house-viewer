@@ -30,6 +30,8 @@ export interface HouseElement {
 }
 export interface Manifest {
   version: number; origin: Vec3; levels: Level[]; layers: Layer[]; materials: MaterialDef[]; elements: HouseElement[];
+  /** The grid of daylight in light.bin. */
+  light?: { size: Vec3; min: Vec3; step: number };
 }
 
 /** The Revit type, or the family with it when the type is only a size ("540x360x820mm"). */

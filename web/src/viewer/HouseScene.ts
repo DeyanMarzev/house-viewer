@@ -1,5 +1,6 @@
 import CameraControls from 'camera-controls';
 import * as THREE from 'three';
+import { Daylight } from './daylight';
 import { Outline } from './Outline';
 import { contains, everything, moveSide, overlaps, type Region } from './region';
 import type { RoomPart } from './room';
@@ -24,6 +25,10 @@ export interface SceneEvents {
 }
 
 const CAP_SIZE = 200;
+const SKY = '#cfe0ea';
+/** General light. Indoors the eye gets used to less of it, so a walker sees everything a little brighter. */
+const LIGHT = 2.5;
+const LIGHT_WALKING = 3.1;
 const AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 
 function boxLines(color: string): THREE.LineSegments {
@@ -59,6 +64,16 @@ export class HouseScene {
   private materialColors: string[] = [];
   private readonly ghostMaterial = new THREE.MeshBasicMaterial({ color: '#7d8a83', transparent: true, opacity: 0.07, depthWrite: false });
   private readonly outline = new Outline();
+  private readonly daylight = new Daylight();
+  private readonly sun = new THREE.DirectionalLight('#fff1dc', 1.7);
+  /** Everything that isn't glass, in one piece. It casts the shadows, and is drawn first without colour
+   *  so that no time goes into shading walls behind other walls. */
+  private readonly caster = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+    side: THREE.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 12,
+  }));
+  private readonly general = new THREE.HemisphereLight('#f7faff', '#e2dace', LIGHT);
+  private readonly backdrop = new THREE.Color('#000000');
+  private shadowsDirty = true;
   private selection: string[] = [];
   private hovered: string | null = null;
   private solidDirty = true;
@@ -93,12 +108,20 @@ export class HouseScene {
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor('#000000', 0);
 
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#a8a498', 1.75));
-    const sun = new THREE.DirectionalLight('#fff6e6', 1.75);
-    sun.position.set(14, 24, 18);
-    const fill = new THREE.DirectionalLight('#dfe9ff', 0.7);
-    fill.position.set(-16, 10, -12);
-    this.scene.add(sun, fill, this.house, this.caps, this.sectionBox);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    const { shadow } = this.sun;
+    this.sun.castShadow = true;
+    shadow.mapSize.setScalar(matchMedia('(pointer: coarse)').matches ? 2048 : 4096);
+    shadow.bias = -0.0004;
+    shadow.normalBias = 0.02;
+    shadow.radius = 2.5;
+    this.caster.material.clipShadows = true;
+    this.caster.castShadow = true;
+    this.caster.renderOrder = -1;
+    this.caster.frustumCulled = false;
+    this.scene.add(this.general, this.sun, this.sun.target, this.caster, this.house, this.caps, this.sectionBox);
 
     for (let axis = 0; axis < 3; axis++)
       for (const side of ['min', 'max'] as const) {
@@ -144,15 +167,22 @@ export class HouseScene {
 
   async load(manifest: Manifest, base: string, progress: (done: number, total: number) => void): Promise<void> {
     // Walls and joists often end exactly level with a floor's surface; there the floor must win.
-    const make = (behind: number) => manifest.materials.map((m) => new THREE.MeshStandardMaterial({
+    const make = (behind: number) => manifest.materials.map((m) => this.daylight.apply(new THREE.MeshStandardMaterial({
       color: m.color, roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
       transparent: m.opacity < 1, opacity: m.opacity, depthWrite: m.opacity >= 1,
       clippingPlanes: this.planes,
       polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: behind,
-    }));
+    })));
     const floors = make(0);
     const others = make(4);
     this.materialColors = manifest.materials.map((m) => m.color);
+    if (manifest.light) {
+      const res = await fetch(`${base}/light.bin`);
+      const light = res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      const [x, y, z] = manifest.light.size;
+      // Without it everything is evenly lit, which is no reason to stop.
+      if (light?.length === x * y * z * 4) this.daylight.set(light, manifest.light);
+    }
     let done = 0;
     progress(0, manifest.layers.length);
     await Promise.all(manifest.layers.map(async (layer) => {
@@ -176,6 +206,7 @@ export class HouseScene {
         const full = el.groups.map(([m]) => (el.category === 'Floors' ? floors : others)[m]!);
         const mesh = new THREE.Mesh(geo, full);
         mesh.name = el.uid;
+        mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         this.house.add(mesh);
         // A window is cut in its frame's colour, not its glass, and a wall in brick, not paint.
@@ -185,8 +216,26 @@ export class HouseScene {
       }
       progress(++done, manifest.layers.length);
     }));
+    this.aimSun(manifest);
     this.buildCaps();
-    this.solidDirty = this.dirty = true;
+    this.solidDirty = this.shadowsDirty = this.dirty = true;
+  }
+
+  /** The sun always shines from the same side, over an area just big enough for the house. */
+  private aimSun(manifest: Manifest): void {
+    const context = new Set(manifest.layers.filter((l) => l.context).map((l) => l.id));
+    const box = new THREE.Box3();
+    for (const el of manifest.elements)
+      if (!context.has(el.layer)) box.union(new THREE.Box3(new THREE.Vector3(...el.min), new THREE.Vector3(...el.max)));
+    const { center, radius } = box.getBoundingSphere(new THREE.Sphere());
+    this.sun.target.position.copy(center);
+    this.sun.position.copy(center).add(new THREE.Vector3(14, 24, 18).setLength(radius + 30));
+    const c = this.sun.shadow.camera;
+    c.left = c.bottom = -radius;
+    c.right = c.top = radius;
+    c.near = 1;
+    c.far = radius * 2 + 60;
+    c.updateProjectionMatrix();
   }
 
   /** Adds a scanned room's objects. They behave like any other object from then on. */
@@ -194,15 +243,16 @@ export class HouseScene {
     for (const { el, geometry, materials, color } of parts) {
       let cut = this.materialColors.indexOf(color);
       if (cut < 0) cut = this.materialColors.push(color) - 1;
-      for (const m of materials) m.clippingPlanes = this.planes;
+      for (const m of materials) this.daylight.apply(m).clippingPlanes = this.planes;
       const mesh = new THREE.Mesh(geometry, materials);
       mesh.name = el.uid;
+      mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       this.house.add(mesh);
       this.items.set(el.uid, { el, mesh, full: materials, look: 'shown', cut });
     }
     this.buildCaps();
-    this.solidDirty = this.worldDirty = this.dirty = true;
+    this.solidDirty = this.worldDirty = this.shadowsDirty = this.dirty = true;
   }
 
   removeLayer(id: string): void {
@@ -217,7 +267,7 @@ export class HouseScene {
       this.items.delete(uid);
     }
     this.buildCaps();
-    this.solidDirty = this.worldDirty = this.dirty = true;
+    this.solidDirty = this.worldDirty = this.shadowsDirty = this.dirty = true;
   }
 
   // ---- What is shown ------------------------------------------------------------
@@ -229,7 +279,7 @@ export class HouseScene {
       item.mesh.material = item.look === 'ghost' ? this.ghostMaterial : item.full;
       item.mesh.renderOrder = item.look === 'ghost' ? 5 : 0;
     }
-    this.capsDirty = this.solidDirty = this.worldDirty = this.dirty = true;
+    this.capsDirty = this.solidDirty = this.worldDirty = this.shadowsDirty = this.dirty = true;
     this.updateTargets();
   }
 
@@ -270,12 +320,12 @@ export class HouseScene {
     else {
       this.planes = planes;
       for (const item of this.items.values()) for (const m of item.full) m.clippingPlanes = planes;
-      this.ghostMaterial.clippingPlanes = planes;
+      this.ghostMaterial.clippingPlanes = this.caster.material.clippingPlanes = planes;
       this.outline.setPlanes(planes ?? []);
       this.buildCaps();
     }
     placeBox(this.sectionBox, box);
-    this.dirty = true;
+    this.shadowsDirty = this.dirty = true;
   }
 
   /** Solid faces where the cut goes through walls and floors: one stencil pass per plane and material. */
@@ -366,6 +416,7 @@ export class HouseScene {
     geo.setAttribute('position', new THREE.BufferAttribute(all, 3));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     const closed = [...this.items.values()].filter((i) => i.look === 'shown' && i.el.closed);
+    this.caster.geometry = geo;
     this.outline.setSolid({ all: geo, closed: this.merge(closed) });
   }
 
@@ -390,7 +441,8 @@ export class HouseScene {
   setColors(background: string, accent: string, box: string): void {
     this.outline.setColor(accent);
     for (const o of [this.sectionBox, ...this.handles.map((h) => h.mesh)]) (o.material as THREE.MeshBasicMaterial).color.set(box);
-    this.scene.background = new THREE.Color(background);
+    this.backdrop.set(background);
+    if (!this.walker) this.scene.background = this.backdrop;
     this.dirty = true;
   }
 
@@ -424,6 +476,8 @@ export class HouseScene {
     this.controls.enabled = false;
     this.shift.set(0, 0);
     this.shiftTo.set(0, 0);
+    this.general.intensity = LIGHT_WALKING;
+    this.scene.background = new THREE.Color(SKY);
     this.camera.fov = 70;
     this.camera.near = 0.04;
     this.camera.rotation.order = 'YXZ';
@@ -440,6 +494,8 @@ export class HouseScene {
     this.walker = null;
     this.looking = null;
     Object.assign(this.walkInput, { x: 0, y: 0, hurry: false });
+    this.general.intensity = LIGHT;
+    this.scene.background = this.backdrop;
     this.camera.fov = 45;
     this.camera.near = 0.1;
     this.camera.updateProjectionMatrix();
@@ -656,11 +712,11 @@ export class HouseScene {
         h.mesh.position.setComponent(a, a === h.axis ? this.box[h.side][a]! : (this.box.min[a]! + this.box.max[a]!) / 2);
       h.mesh.scale.setScalar(this.camera.position.distanceTo(h.mesh.position) * 0.009);
     }
+    if (this.solidDirty) this.updateSolid();
+    if (this.shadowsDirty) this.renderer.shadowMap.needsUpdate = true;
+    this.shadowsDirty = false;
     this.renderer.render(this.scene, this.camera);
-    if (this.outline.active) {
-      if (this.solidDirty) this.updateSolid();
-      this.outline.render(this.renderer, this.camera);
-    }
+    if (this.outline.active) this.outline.render(this.renderer, this.camera);
   };
 
   dispose(): void {
@@ -671,6 +727,8 @@ export class HouseScene {
     for (const i of this.items.values()) i.mesh.geometry.dispose();
     for (const g of this.capGeometry.values()) g.dispose();
     this.outline.dispose();
+    this.daylight.dispose();
+    this.sun.dispose();
     this.renderer.dispose();
   }
 }
