@@ -1,9 +1,9 @@
-import { computed, reactive, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { HouseScene } from './HouseScene';
 import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
 import { download, type Room } from '../api';
-import { elementName, type HouseElement, type Manifest } from './types';
+import { elementName, levelAt, type HouseElement, type Manifest } from './types';
 import { lookOf, type Visibility } from './visibility';
 
 const MODELS = '/models';
@@ -31,6 +31,9 @@ export function useViewer() {
     ghost: false,
   });
   const floor = ref<string | null>(null);
+  /** `placing`: waiting for a click on the spot to start from. */
+  const walk = ref<'off' | 'placing' | 'on'>('off');
+  const walkHint = ref('');
   const cut = ref(0);
   const box = shallowRef<Region | null>(null);
 
@@ -55,7 +58,8 @@ export function useViewer() {
   async function start(canvas: HTMLCanvasElement) {
     try {
       scene = new HouseScene(canvas, {
-        pick: (uid, add) => pick(uid, add || multi.value),
+        pick: (uid, add, x, y) => (walk.value === 'placing' ? walkFrom(x, y) : pick(uid, add || multi.value)),
+        walkEnded: () => { walk.value = 'off'; },
         hover: (uid, x, y) => {
           const el = uid ? byUid.value.get(uid) : undefined;
           if (hovered.value?.el !== el) scene?.setHover(el && !selection.value.has(el.uid) ? el.uid : null);
@@ -222,7 +226,7 @@ export function useViewer() {
 
   /** Cuts the house open at a floor, unless it is already cut: a room can't be seen from outside. */
   function openUp(id: string | null, height = 0): boolean {
-    if (!id || floor.value || box.value || view.isolated) return false;
+    if (!id || floor.value || box.value || view.isolated || walk.value === 'on') return false;
     showFloor(id);
     if (level.value) cut.value = Math.min(level.value.to, Math.max(cut.value, height + 0.05));
     return true;
@@ -233,6 +237,7 @@ export function useViewer() {
     if (room && status.value === 'ready') await openRoom(room);
     const el = byUid.value.get(uid);
     if (!el) return;
+    if (walk.value === 'on' && !add) stopWalk();
     if (el.layer.startsWith('room:')) openUp(el.level, el.max[1]);
     reveal([el]);
     pick(uid, add);
@@ -295,6 +300,45 @@ export function useViewer() {
     scene?.fitRegion(houseBounds());
   }
 
+  // ---- Walking ----
+  let listWas = false;
+  watch(walk, (now) => { if (now === 'off' && listWas) listOpen.value = true; });
+  function startWalk() {
+    walk.value = 'placing';
+    walkHint.value = '';
+    selection.value = new Set();
+    listWas = listOpen.value && wide.matches;
+    listOpen.value = false;
+    // From outside, the only place to stand would be the roof.
+    if (!floor.value) showFloor(manifest.value!.levels[0]!.id);
+  }
+
+  function walkFrom(x: number, y: number) {
+    const spot = scene?.spotAt(x, y);
+    if (!spot) return;
+    // Walls cut open for the plan must be whole again before anyone walks among them.
+    view.isolated = null;
+    floor.value = null;
+    box.value = null;
+    void nextTick(() => {
+      if (scene?.startWalk(spot)) walk.value = 'on';
+      else {
+        showFloor(levelAt(spot.y, manifest.value!.levels));
+        walkHint.value = 'There’s no floor there. ';
+      }
+    });
+  }
+
+  function stopWalk() {
+    if (walk.value === 'placing') { walk.value = 'off'; return; }
+    const height = scene?.stopWalk();
+    walk.value = 'off';
+    if (height == null) return;
+    const id = levelAt(height + 0.1, manifest.value!.levels);
+    floor.value = id;
+    if (level.value) cut.value = level.value.elevation + CUT;
+  }
+
   function toggleLayer(id: string) {
     if (!view.layersOff.delete(id)) view.layersOff.add(id);
   }
@@ -308,6 +352,7 @@ export function useViewer() {
   return {
     manifest, status, error, progress, selection, selected, hovered, multi, view, floor, cut, level, box, changed, byUid, listOpen,
     rooms, roomState, roomLoaded, roomLayer, roomOf, setRooms, toggleRoom, showRoom,
+    walk, walkHint, startWalk, stopWalk, steer: (i: Parameters<HouseScene['steer']>[0]) => scene?.steer(i),
     start, dispose, pick, goTo, selectMany, isolate, hide, showFloor, toggleBox, showAll, home, top, toggleLayer,
     fitSelection: () => scene?.fit([...selection.value]),
     name: elementName,

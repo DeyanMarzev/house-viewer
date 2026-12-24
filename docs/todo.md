@@ -26,6 +26,10 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
 
 Room scans, photos and videos never go on GitHub.
 
+## Walking
+- [ ] Doors that open as you reach them: in Revit each door is one piece, so its leaf has to be split off
+- [ ] Painted walls indoors, real materials, then shadows and softer light
+
 ## Later
 - [ ] Live sensor readings from the dashboard
 - [ ] Installable app, like the dashboard

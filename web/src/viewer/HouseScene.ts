@@ -5,6 +5,7 @@ import { contains, everything, moveSide, overlaps, type Region } from './region'
 import type { RoomPart } from './room';
 import type { HouseElement, Manifest, Vec3 } from './types';
 import type { Look } from './visibility';
+import { touch, Walker, type WalkInput } from './Walker';
 
 CameraControls.install({ THREE });
 
@@ -13,9 +14,11 @@ interface Cap { plane: THREE.Plane; material: number; back: THREE.Mesh; front: T
 interface Handle { mesh: THREE.Mesh; axis: number; side: 'min' | 'max' }
 
 export interface SceneEvents {
-  pick(uid: string | null, add: boolean): void;
+  pick(uid: string | null, add: boolean, x: number, y: number): void;
   hover(uid: string | null, x: number, y: number): void;
   box(region: Region): void;
+  /** Walking ended because something else moved the camera. */
+  walkEnded(): void;
   /** Pixels covered by panels lying over the model. Only zooming to something takes them into account. */
   covered(): { left: number; right: number; bottom: number };
 }
@@ -72,6 +75,14 @@ export class HouseScene {
   private readonly ray = new THREE.Raycaster();
   private down: { x: number; y: number; id: number } | null = null;
   private dragging: { handle: Handle; offset: number; id: number } | null = null;
+  private walker: Walker | null = null;
+  private worldDirty = true;
+  private readonly walkInput: WalkInput = { x: 0, y: 0, hurry: false };
+  /** Where a walker looks: around the house, and up or down. */
+  private readonly gaze = { heading: 0, pitch: 0 };
+  /** Typical time between frames while walking, in seconds. */
+  private pace = 0;
+  private looking: { id: number; x: number; y: number } | null = null;
   private readonly abort = new AbortController();
   private readonly resize: ResizeObserver;
   private readonly calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -117,6 +128,7 @@ export class HouseScene {
     canvas.addEventListener('pointercancel', this.onCancel, on);
     canvas.addEventListener('pointerleave', () => this.events.hover(null, 0, 0), on);
     canvas.addEventListener('dblclick', (e) => {
+      if (this.walker) return;
       const uid = this.pickAt(e.clientX, e.clientY);
       if (uid) this.fit([uid]);
     }, on);
@@ -190,7 +202,7 @@ export class HouseScene {
       this.items.set(el.uid, { el, mesh, full: materials, look: 'shown', cut });
     }
     this.buildCaps();
-    this.solidDirty = this.dirty = true;
+    this.solidDirty = this.worldDirty = this.dirty = true;
   }
 
   removeLayer(id: string): void {
@@ -205,7 +217,7 @@ export class HouseScene {
       this.items.delete(uid);
     }
     this.buildCaps();
-    this.solidDirty = this.dirty = true;
+    this.solidDirty = this.worldDirty = this.dirty = true;
   }
 
   // ---- What is shown ------------------------------------------------------------
@@ -217,7 +229,7 @@ export class HouseScene {
       item.mesh.material = item.look === 'ghost' ? this.ghostMaterial : item.full;
       item.mesh.renderOrder = item.look === 'ghost' ? 5 : 0;
     }
-    this.capsDirty = this.solidDirty = this.dirty = true;
+    this.capsDirty = this.solidDirty = this.worldDirty = this.dirty = true;
     this.updateTargets();
   }
 
@@ -382,9 +394,90 @@ export class HouseScene {
     this.dirty = true;
   }
 
+  // ---- Walking ------------------------------------------------------------------
+
+  /** What a walker can stand on or bump into: only what is shown. */
+  private updateWorld(walker: Walker): void {
+    this.worldDirty = false;
+    const kind = (k: 'solid' | 'obstacle') => {
+      const items = [...this.items.values()].filter((i) => i.look === 'shown' && touch(i.el) === k);
+      return items.length ? this.merge(items) : null;
+    };
+    walker.setWorld(kind('solid'), kind('obstacle'));
+  }
+
+  /** The spot in the model under a point on the screen. */
+  spotAt(x: number, y: number): THREE.Vector3 | null {
+    return this.hitAt(x, y)?.point ?? null;
+  }
+
+  /** Puts someone down there. False if there is no floor to stand on. */
+  startWalk(spot: THREE.Vector3): boolean {
+    const walker = new Walker();
+    this.updateWorld(walker);
+    if (!walker.place(spot)) return false;
+    // Face the way the camera was looking.
+    const ahead = this.camera.getWorldDirection(new THREE.Vector3());
+    this.gaze.heading = Math.atan2(-ahead.x, -ahead.z);
+    this.gaze.pitch = 0;
+    this.walker = walker;
+    this.controls.enabled = false;
+    this.shift.set(0, 0);
+    this.shiftTo.set(0, 0);
+    this.camera.fov = 70;
+    this.camera.near = 0.04;
+    this.camera.rotation.order = 'YXZ';
+    this.applyShift();
+    this.camera.updateProjectionMatrix();
+    this.dirty = true;
+    return true;
+  }
+
+  /** Back to the normal view. Returns how high they were standing. */
+  stopWalk(): number | null {
+    const walker = this.walker;
+    if (!walker) return null;
+    this.walker = null;
+    this.looking = null;
+    Object.assign(this.walkInput, { x: 0, y: 0, hurry: false });
+    this.camera.fov = 45;
+    this.camera.near = 0.1;
+    this.camera.updateProjectionMatrix();
+    this.controls.enabled = true;
+    this.pace = 0;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.fitCanvas();
+    const { x, y, z } = walker.feet;
+    void this.controls.setLookAt(x + 4, y + 8, z + 6, x, y, z, false);
+    this.dirty = true;
+    return y;
+  }
+
+  /** A slightly softer picture beats a jerky one, so slow devices draw fewer pixels while walking. */
+  private keepPace(delta: number): void {
+    this.pace += (delta - this.pace) * 0.05;
+    const now = this.renderer.getPixelRatio();
+    if (this.pace < 0.03 || now <= 1) return;
+    this.renderer.setPixelRatio(Math.max(1, now - 0.25));
+    this.pace = 0;
+    this.fitCanvas();
+  }
+
+  /** From the keys or the thumb control. */
+  steer(input: Partial<WalkInput>): void {
+    Object.assign(this.walkInput, input);
+  }
+
+  private endWalk(): void {
+    if (!this.walker) return;
+    this.stopWalk();
+    this.events.walkEnded();
+  }
+
   // ---- Camera -------------------------------------------------------------------
 
   fitRegion(r: Region, animate = true): void {
+    this.endWalk();
     const sphere = new THREE.Box3(new THREE.Vector3(...r.min), new THREE.Vector3(...r.max)).getBoundingSphere(new THREE.Sphere());
     sphere.radius = Math.max(sphere.radius * 1.12, 0.5);
     // Centre it in the part of the view no panel covers.
@@ -409,6 +502,7 @@ export class HouseScene {
   }
 
   turnTo(azimuth: number, polar: number, animate = true): void {
+    this.endWalk();
     void this.controls.normalizeRotations().rotateTo(azimuth, polar, animate && !this.calm.matches);
     this.dirty = true;
   }
@@ -422,12 +516,15 @@ export class HouseScene {
 
   /** The object actually seen at a point: hidden, ghosted and cut-away parts are ignored. */
   pickAt(x: number, y: number): string | null {
+    return this.hitAt(x, y)?.object.name ?? null;
+  }
+
+  private hitAt(x: number, y: number): THREE.Intersection | null {
     this.aim(x, y);
     const meshes = [...this.items.values()]
       .filter((i) => i.look === 'shown' && overlaps(this.region, i.el.min, i.el.max))
       .map((i) => i.mesh);
-    const hit = this.ray.intersectObjects(meshes, false).find((h) => contains(this.region, h.point.toArray() as Vec3));
-    return hit?.object.name ?? null;
+    return this.ray.intersectObjects(meshes, false).find((h) => contains(this.region, h.point.toArray() as Vec3)) ?? null;
   }
 
   private handleAt(x: number, y: number, touch: boolean): Handle | null {
@@ -465,6 +562,10 @@ export class HouseScene {
       this.canvas.setPointerCapture(e.pointerId);
       return;
     }
+    if (this.walker && !this.looking && e.button === 0) {
+      this.looking = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      this.canvas.setPointerCapture(e.pointerId);
+    }
     // A second finger means pinch or pan, not a tap.
     this.down = this.down || e.button !== 0 ? null : { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
@@ -475,6 +576,14 @@ export class HouseScene {
       this.events.box(moveSide(this.box, handle.axis, handle.side, this.along(handle, e.clientX, e.clientY) + offset));
       return;
     }
+    if (this.looking?.id === e.pointerId) {
+      const turn = (e.pointerType === 'touch' ? 3.2 : 2.4) / this.canvas.clientHeight;
+      this.gaze.heading += (e.clientX - this.looking.x) * turn;
+      this.gaze.pitch = THREE.MathUtils.clamp(this.gaze.pitch + (e.clientY - this.looking.y) * turn, -1.4, 1.4);
+      this.looking.x = e.clientX;
+      this.looking.y = e.clientY;
+      this.dirty = true;
+    }
     if (e.pointerType !== 'mouse' || e.buttons) { this.events.hover(null, 0, 0); return; }
     const handle = this.handleAt(e.clientX, e.clientY, false);
     this.canvas.style.cursor = handle ? 'grab' : '';
@@ -483,16 +592,18 @@ export class HouseScene {
 
   private onUp = (e: PointerEvent): void => {
     if (this.dragging) { this.onCancel(); return; }
+    if (this.looking?.id === e.pointerId) this.looking = null;
     const d = this.down;
     this.down = null;
     if (!d || d.id !== e.pointerId || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) return;
-    this.events.pick(this.pickAt(e.clientX, e.clientY), e.ctrlKey || e.metaKey || e.shiftKey);
+    this.events.pick(this.pickAt(e.clientX, e.clientY), (e.ctrlKey || e.metaKey || e.shiftKey) && !this.walker, e.clientX, e.clientY);
   };
 
   private onCancel = (): void => {
     this.dragging = null;
     this.down = null;
-    this.controls.enabled = true;
+    this.looking = null;
+    this.controls.enabled = !this.walker;
   };
 
   // ---- Drawing ------------------------------------------------------------------
@@ -519,7 +630,16 @@ export class HouseScene {
     this.frame = requestAnimationFrame(this.tick);
     this.clock.update(time);
     const delta = Math.min(this.clock.getDelta(), 0.1);
-    const moved = this.controls.update(delta);
+    let moved = false;
+    if (this.walker) {
+      if (this.worldDirty) this.updateWorld(this.walker);
+      moved = this.walker.update(delta, this.walkInput, this.gaze.heading);
+      if (moved || this.dirty) {
+        this.camera.position.copy(this.walker.eyes);
+        this.camera.rotation.set(this.gaze.pitch, this.gaze.heading, 0);
+      }
+      if (moved) this.keepPace(delta);
+    } else moved = this.controls.update(delta);
     if (!this.shift.equals(this.shiftTo)) {
       this.shift.lerp(this.shiftTo, 1 - Math.exp(-delta / 0.12));
       if (this.shift.distanceTo(this.shiftTo) < 0.5) this.shift.copy(this.shiftTo);
