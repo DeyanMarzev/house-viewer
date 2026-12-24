@@ -178,8 +178,8 @@ export class HouseScene {
         mesh.name = el.uid;
         mesh.matrixAutoUpdate = false;
         this.house.add(mesh);
-        // A window is cut in its frame's colour, not its glass: the largest material you can't see through.
-        const solid = el.groups.filter(([m]) => manifest.materials[m]!.opacity >= 1);
+        // A window is cut in its frame's colour, not its glass, and a wall in brick, not paint.
+        const solid = el.groups.filter(([m]) => manifest.materials[m]!.opacity >= 1 && !manifest.materials[m]!.finish);
         const cut = (solid.length ? solid : el.groups).reduce((a, b) => (b[2] > a[2] ? b : a))[0];
         this.items.set(el.uid, { el, mesh, full, look: 'shown', cut });
       }

@@ -28,7 +28,8 @@ Room scans, photos and videos never go on GitHub.
 
 ## Walking
 - [ ] Doors that open as you reach them: in Revit each door is one piece, so its leaf has to be split off
-- [ ] Painted walls indoors, real materials, then shadows and softer light
+- [ ] Paint colour per room (one colour everywhere for now: `paint` in `models/model.config.json`)
+- [ ] Shadows and softer light, then real materials
 
 ## Later
 - [ ] Live sensor readings from the dashboard

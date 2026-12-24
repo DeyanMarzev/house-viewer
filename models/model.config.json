@@ -12,6 +12,7 @@
     { "id": "first", "name": "First", "elevation": 2.88, "to": 5.4 },
     { "id": "top", "name": "Top", "elevation": 5.83, "to": 8.1 }
   ],
+  "paint": { "color": "#e8e4da", "types": ["Walls", "140x235", "UB203x133x30"] },
   "colors": {
     "Brickwork": "#b9785f",
     "Plasterboard": "#eeebe4",

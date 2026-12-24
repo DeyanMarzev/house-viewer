@@ -5,8 +5,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BufferGeometry, Float32BufferAttribute } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
 import { mergeVertices, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { indoorFinder } from './indoors.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const out = join(root, 'web/public/models');
@@ -70,6 +71,13 @@ function isClosed(v, ix) {
 const levels = [...cfg.levels].sort((a, b) => a.elevation - b.elevation);
 const levelOf = (bottom) => (levels.findLast((l) => bottom >= l.elevation - 0.4) ?? levels[0]).id;
 
+// Revit's walls are bare brick or studs. Inside the rooms they are painted; a cut through them isn't.
+const corner = (g, i) => new Vector3(g.Vertices[i * 3] - origin[0], g.Vertices[i * 3 + 2], -(g.Vertices[i * 3 + 1] - origin[1]));
+const splitIndoors = indoorFinder(sources.filter((l) => !l.context).flatMap((l) => l.data.Elements).flatMap(({ Geometry: g }) =>
+  (g?.Indices ?? []).flatMap((i) => corner(g, i).toArray())));
+const paint = materials.push({ name: 'Paint', color: cfg.paint.color, opacity: 1, finish: true }) - 1;
+const painted = (e) => cfg.paint.types.includes(e.Category) || cfg.paint.types.includes(e.TypeName);
+
 const round = (n) => Math.round(n * 1000) / 1000;
 const elements = [];
 const seen = new Set();
@@ -90,18 +98,20 @@ for (const layer of sources) {
     const byMat = new Map();
     for (let t = 0; t < g.Indices.length / 3; t++) {
       const m = material(g.TriangleMaterialNames[t], layer, layer.data.Materials);
-      if (!byMat.has(m)) byMat.set(m, []);
-      byMat.get(m).push(t);
+      const corners = [0, 1, 2].map((k) => corner(g, g.Indices[t * 3 + k]));
+      const add = (a, b, c, inside) => {
+        const use = inside ? paint : m;
+        if (!byMat.has(use)) byMat.set(use, []);
+        byMat.get(use).push(a, b, c);
+      };
+      if (painted(e)) splitIndoors(...corners, add);
+      else add(...corners, false);
     }
     const flat = [];
     const counts = [];
-    for (const [m, tris] of byMat) {
-      counts.push([m, tris.length * 3]);
-      for (const t of tris)
-        for (let k = 0; k < 3; k++) {
-          const i = g.Indices[t * 3 + k] * 3;
-          flat.push(g.Vertices[i] - origin[0], g.Vertices[i + 2], -(g.Vertices[i + 1] - origin[1]));
-        }
+    for (const [m, corners] of byMat) {
+      counts.push([m, corners.length]);
+      for (const p of corners) flat.push(p.x, p.y, p.z);
     }
     let geo = new BufferGeometry();
     geo.setAttribute('position', new Float32BufferAttribute(flat, 3));

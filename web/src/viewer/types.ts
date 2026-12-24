@@ -5,7 +5,11 @@ export interface Layer {
   /** Rooms are layers too, with the id "room:…". */
   id: string; name: string; context: boolean; hideWhenCut: boolean; exported: string; vertexCount: number; indexCount: number;
 }
-export interface MaterialDef { name: string | null; color: string; opacity: number }
+export interface MaterialDef {
+  name: string | null; color: string; opacity: number;
+  /** Only on the surface, like paint: a cut shows what is underneath. */
+  finish?: boolean;
+}
 export interface HouseElement {
   uid: string;
   /** Objects in scanned rooms have none. */
