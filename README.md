@@ -53,6 +53,9 @@ Everything is in `/mnt/ssd/house-viewer/data` on the Pi: `house.db` and `files/`
 **Backups:** `scripts/backup.sh` runs early on Sundays. If anything has changed it saves a checked copy
 of the database (the newest 12 are kept, however old) and every file they mention; if not, nothing.
 
+**Scanned rooms** that are replaced or removed are kept as earlier versions, the newest five of each
+(`ROOM_VERSIONS`), and are in the backups too. An admin can go back to one, or delete it for good.
+
 ## On the Pi and Cloudflare
 
 The service runs in Docker, on the dashboard's network and through its tunnel. The website is a

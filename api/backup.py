@@ -21,10 +21,11 @@ from config import Settings
 
 
 def mentioned(db: sqlite3.Connection) -> dict[str, int]:
-    """Every file a database needs, with its size. Copies made before rooms existed have no such table."""
+    """Every file a database needs, with its size. Older copies don't have every table."""
     found = dict(db.execute("SELECT id, size FROM items WHERE kind = 'file'").fetchall())
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rooms'").fetchone():
-        found |= dict(db.execute("SELECT file, size FROM rooms").fetchall())
+    for table in ("rooms", "room_versions"):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            found |= dict(db.execute(f"SELECT file, size FROM {table}").fetchall())
     return found
 
 

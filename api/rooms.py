@@ -73,7 +73,23 @@ async def add_room(request: Request, user: Admin, db: Db) -> dict[str, Any]:
 
 @router.delete("/rooms/{room_id}", status_code=204)
 def remove_room(room_id: str, user: Admin, db: Db) -> None:
+    """Kept as an earlier version, so it can be put back."""
     guarded(db.remove_room, user.email, room_id)
+
+
+@router.get("/earlier-rooms")
+def list_earlier_rooms(user: Admin, db: Db) -> list[dict[str, Any]]:
+    return db.earlier_rooms()
+
+
+@router.post("/earlier-rooms/{room_id}/{file}/restore")
+def restore_room(room_id: str, file: str, user: Admin, db: Db) -> dict[str, Any]:
+    return guarded(db.restore_room, user.email, room_id, file)
+
+
+@router.delete("/earlier-rooms/{room_id}/{file}", status_code=204)
+def purge_room(room_id: str, file: str, user: Admin, db: Db) -> None:
+    guarded(db.purge_room, user.email, room_id, file)
 
 
 @router.get("/rooms/{room_id}/{file}")

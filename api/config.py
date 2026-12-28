@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     MAX_FILE_MB: int = 25
     # A scanned room. Cloudflare refuses anything over 100 MB.
     MAX_ROOM_MB: int = 90
+    # How many earlier versions of each room to keep.
+    ROOM_VERSIONS: int = Field(default=5, ge=1)
     # Uploads stop while the disk has less than this free, so the Pi's other apps keep working.
     MIN_FREE_MB: int = 1024
 

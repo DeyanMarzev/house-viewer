@@ -4,6 +4,7 @@ An item (link, file or note) belongs to one object (its Revit UniqueId) or to ev
 one Revit type. Deleting moves it to the bin; every change keeps the previous version in history.
 
 A room is a 3D file with its own objects, shown over the house. Uploading it again replaces it.
+Replaced and removed rooms are kept as earlier versions, and any of them can be put back.
 """
 from __future__ import annotations
 
@@ -53,7 +54,21 @@ SCHEMA = [
         updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
     );
     """,
+    # Room versions that were replaced or removed. The newest has the highest number.
+    """
+    CREATE TABLE room_versions (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        objects TEXT NOT NULL,
+        file TEXT NOT NULL UNIQUE,
+        size INTEGER NOT NULL,
+        updated_at TEXT NOT NULL, updated_by TEXT NOT NULL
+    );
+    CREATE INDEX room_versions_room ON room_versions (id);
+    """,
 ]
+ROOM = "id, name, objects, file, size, updated_at, updated_by"
 EDITABLE = {"title", "url", "body", "target_kind", "target_key"}
 
 
@@ -193,6 +208,26 @@ class Store:
             rows = db.execute("SELECT * FROM rooms ORDER BY name, id")
             return [{**dict(r), "objects": json.loads(r["objects"])} for r in rows]
 
+    def earlier_rooms(self) -> list[dict[str, Any]]:
+        """Versions that were replaced or removed, newest first."""
+        with self.db() as db:
+            rows = db.execute(f"SELECT {ROOM} FROM room_versions ORDER BY number DESC")
+            return [{**dict(r), "objects": json.loads(r["objects"])} for r in rows]
+
+    def _set_aside(self, db: sqlite3.Connection, room_id: str) -> tuple[bool, list[str]]:
+        """Moves the current version to the earlier ones. Says if there was one, and which files are now too old to keep."""
+        moved = db.execute(f"INSERT INTO room_versions ({ROOM}) SELECT {ROOM} FROM rooms WHERE id = ?", (room_id,)).rowcount > 0
+        db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
+        old = db.execute("SELECT number, file FROM room_versions WHERE id = ? ORDER BY number DESC LIMIT -1 OFFSET ?",
+                         (room_id, self.settings.ROOM_VERSIONS)).fetchall()
+        db.executemany("DELETE FROM room_versions WHERE number = ?", [(r["number"],) for r in old])
+        return moved, [r["file"] for r in old]
+
+    def _forget(self, files: list[str]) -> None:
+        """Only after the database is saved: a record must never point at a file that isn't there."""
+        for f in files:
+            self.file(f).unlink(missing_ok=True)
+
     def put_room(self, who: str, upload: Path, room_id: str, name: str, objects: list[dict[str, str]], size: int) -> dict[str, Any]:
         """Every upload gets a new file name, so a file never changes once saved."""
         file = uuid.uuid4().hex
@@ -200,23 +235,48 @@ class Store:
         try:
             with self.db() as db:
                 db.execute("BEGIN IMMEDIATE")
-                old = db.execute("SELECT file FROM rooms WHERE id = ?", (room_id,)).fetchone()
-                db.execute("REPLACE INTO rooms (id, name, objects, file, size, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                replaced, too_old = self._set_aside(db, room_id)
+                db.execute(f"INSERT INTO rooms ({ROOM}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                            (room_id, name, json.dumps(objects), file, size, now(), who))
-                self._log(db, room_id, who, "room replaced" if old else "room added", None)
+                self._log(db, room_id, who, "room replaced" if replaced else "room added", None)
         except BaseException:
             self.file(file).unlink(missing_ok=True)
             raise
-        if old:
-            self.file(old["file"]).unlink(missing_ok=True)
+        self._forget(too_old)
         return next(r for r in self.rooms() if r["id"] == room_id)
 
     def remove_room(self, who: str, room_id: str) -> None:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            old = db.execute("SELECT file FROM rooms WHERE id = ?", (room_id,)).fetchone()
-            if old is None:
+            removed, too_old = self._set_aside(db, room_id)
+            if not removed:
                 raise NotFound
-            db.execute("DELETE FROM rooms WHERE id = ?", (room_id,))
             self._log(db, room_id, who, "room removed", None)
-        self.file(old["file"]).unlink(missing_ok=True)
+        self._forget(too_old)
+
+    @staticmethod
+    def _take_version(db: sqlite3.Connection, room_id: str, file: str) -> sqlite3.Row:
+        row = db.execute(f"SELECT {ROOM} FROM room_versions WHERE id = ? AND file = ?", (room_id, file)).fetchone()
+        if row is None:
+            raise NotFound
+        db.execute("DELETE FROM room_versions WHERE file = ?", (file,))
+        return row
+
+    def restore_room(self, who: str, room_id: str, file: str) -> dict[str, Any]:
+        """Swaps an earlier version with the current one, so this can be undone the same way."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._take_version(db, room_id, file)
+            _, too_old = self._set_aside(db, room_id)
+            db.execute(f"INSERT INTO rooms ({ROOM}) VALUES (?, ?, ?, ?, ?, ?, ?)", tuple(row))
+            self._log(db, room_id, who, "room put back", None)
+        self._forget(too_old)
+        return {**dict(row), "objects": json.loads(row["objects"])}
+
+    def purge_room(self, who: str, room_id: str, file: str) -> None:
+        """For good, and only an earlier version, never the one being shown."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._take_version(db, room_id, file)
+            self._log(db, room_id, who, "room version deleted", None)
+        self._forget([file])

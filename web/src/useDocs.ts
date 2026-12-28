@@ -17,6 +17,8 @@ export function useDocs() {
   const binned = shallowRef<Item[]>([]);
   /** Null while the Pi has no rooms service, e.g. before it has been updated. */
   const rooms = shallowRef<Room[] | null>(null);
+  /** Rooms that were replaced or removed, newest first. Only loaded when an admin opens the list. */
+  const earlier = shallowRef<Room[]>([]);
   const state = ref<'loading' | 'ready' | 'offline' | 'signedOut'>('loading');
 
   const byTarget = computed(() => {
@@ -45,10 +47,14 @@ export function useDocs() {
     const at = items.value.findIndex((x) => x.id === i.id);
     items.value = at < 0 ? [...items.value, i] : items.value.with(at, i);
   };
+  const putRoom = (r: Room) => {
+    rooms.value = [...(rooms.value ?? []).filter((x) => x.id !== r.id), r].sort((a, b) => a.name.localeCompare(b.name));
+    return r;
+  };
   const drop = (i: Item) => { items.value = items.value.filter((x) => x.id !== i.id); };
 
   return {
-    me, items, binned, rooms, state, canEdit, isAdmin, load,
+    me, items, binned, rooms, earlier, state, canEdit, isAdmin, load,
     on: (t: Target) => byTarget.value.get(id(t)) ?? [],
     /** How many things are attached to an object, directly or through its type. */
     count: (e: HouseElement) => (byTarget.value.get(`object:${e.uid}`)?.length ?? 0) + (byTarget.value.get(`type:${typeKey(e)}`)?.length ?? 0),
@@ -60,15 +66,22 @@ export function useDocs() {
       put(await call<Item>('PATCH', `/items/${i.id}`, { version: i.version, ...fields }));
     },
     async remove(i: Item) { await call('DELETE', `/items/${i.id}`); drop(i); },
-    async addRoom(file: File) {
-      const r = await uploadRoom(file);
-      rooms.value = [...(rooms.value ?? []).filter((x) => x.id !== r.id), r].sort((a, b) => a.name.localeCompare(b.name));
-      return r;
-    },
+    async addRoom(file: File) { return putRoom(await uploadRoom(file)); },
     async removeRoom(r: Room) {
       await call('DELETE', `/rooms/${r.id}`);
       rooms.value = (rooms.value ?? []).filter((x) => x.id !== r.id);
     },
+    async loadEarlier() {
+      try {
+        earlier.value = await call<Room[]>('GET', '/earlier-rooms');
+      } catch (e) {
+        if (e instanceof ApiError && e.reason === 'refused') throw new ApiError('The Pi needs updating before it can keep earlier versions', 'refused');
+        throw e;
+      }
+    },
+    /** The version it replaces becomes an earlier one, so this can be undone. */
+    async restoreRoom(r: Room) { return putRoom(await call<Room>('POST', `/earlier-rooms/${r.id}/${r.file}/restore`)); },
+    async purgeRoom(r: Room) { await call('DELETE', `/earlier-rooms/${r.id}/${r.file}`); },
     async loadBin() { binned.value = await call<Item[]>('GET', '/bin'); },
     async restore(i: Item) {
       put(await call<Item>('POST', `/bin/${i.id}/restore`));

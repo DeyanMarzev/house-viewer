@@ -19,7 +19,8 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
    explains `ROOM.json`, which stays with the `.blend`. The script lines the room up by its Revit
    walls and gives every object a permanent ID, so documents survive a new export.
 4. **Add room** in the viewer, as admin: Browse, Objects, Scanned rooms. The file goes to the Pi's
-   SSD, behind the sign-in, and into the weekly backup. Adding the same room again replaces it.
+   SSD, behind the sign-in, and into the weekly backup. Adding the same room again replaces it;
+   the last five versions are kept, and an admin can go back to one or put back a removed room.
 
 **Later**
 - [ ] Real floor and wall finishes: only objects are exported, so walls and floors keep Revit's colours
