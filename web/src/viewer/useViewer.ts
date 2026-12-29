@@ -5,7 +5,7 @@ import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
 import { download, type Room } from '../api';
 import { elementName, levelAt, type HouseElement, type Manifest } from './types';
-import { lookOf, type Visibility } from './visibility';
+import { lookOf, replacedBy, type Visibility } from './visibility';
 
 const MODELS = '/models';
 /** Where a floor is cut, in metres above it: the usual height for a floor plan. */
@@ -98,14 +98,18 @@ export function useViewer() {
   watch(renderStyle, (s) => scene?.setStyle(s));
 
   function applyLooks() {
-    const now: Visibility = { ...(view as Omit<Visibility, 'cutAway'>), cutAway: cutAway.value };
+    const now: Visibility = { ...(view as Omit<Visibility, 'cutAway' | 'replaced'>), cutAway: cutAway.value, replaced: replaced.value };
     scene?.setLooks((e) => lookOf(e, now));
   }
 
   const cutAway = computed(() => new Set(
     floor.value || box.value ? manifest.value?.layers.filter((l) => l.hideWhenCut).map((l) => l.id) : [],
   ));
-  watch([view, () => [...cutAway.value].join()], () => {
+  // One that is selected still shows, so it can be found from the list or a link.
+  const replaced = computed(() => new Set(
+    [...replacedBy(manifest.value?.elements ?? [], view.layersOff)].filter((u) => !selection.value.has(u)),
+  ));
+  watch([view, () => [...cutAway.value].join(), () => [...replaced.value].join()], () => {
     applyLooks();
     refreshSelection();
   });

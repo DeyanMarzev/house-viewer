@@ -11,13 +11,23 @@ export interface Visibility {
   ghost: boolean;
   /** Layers that would only be in the way of a cut view, such as the house next door. */
   cutAway: ReadonlySet<string>;
+  /** The house's own fixtures that a scanned room shows as they really are. */
+  replaced: ReadonlySet<string>;
+}
+
+/** The house's fixtures, such as a toilet, standing where a scanned room that is switched on has its own. */
+export function replacedBy(all: HouseElement[], layersOff: ReadonlySet<string>): Set<string> {
+  const scanned = all.filter((e) => e.category === 'Plumbing' && e.layer.startsWith('room:') && !layersOff.has(e.layer));
+  const inside = (e: HouseElement, by: HouseElement) =>
+    e.min.every((low, k) => { const middle = (low + e.max[k]!) / 2; return middle > by.min[k]! && middle < by.max[k]!; });
+  return new Set(all.filter((e) => e.category === 'Plumbing Fixtures' && scanned.some((s) => inside(e, s))).map((e) => e.uid));
 }
 
 export function lookOf(e: Pick<HouseElement, 'uid' | 'layer'>, v: Visibility): Look {
   if (v.hidden.has(e.uid)) return 'hidden';
   // Something isolated on purpose shows even if its layer is switched off.
   if (v.isolated?.has(e.uid)) return 'shown';
-  if (v.layersOff.has(e.layer) || v.cutAway.has(e.layer)) return 'hidden';
+  if (v.layersOff.has(e.layer) || v.cutAway.has(e.layer) || v.replaced.has(e.uid)) return 'hidden';
   if (v.isolated) return v.ghost ? 'ghost' : 'hidden';
   return 'shown';
 }

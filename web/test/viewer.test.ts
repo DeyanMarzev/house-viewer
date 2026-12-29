@@ -1,8 +1,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contains, everything, floorRegion, intersect, moveSide, overlaps, union, type Region } from '../src/viewer/region';
-import { elementName, type Manifest } from '../src/viewer/types';
-import { lookOf, type Visibility } from '../src/viewer/visibility';
+import { elementName, type HouseElement, type Manifest, type Vec3 } from '../src/viewer/types';
+import { lookOf, replacedBy, type Visibility } from '../src/viewer/visibility';
 
 const box: Region = { min: [0, 0, 0], max: [4, 3, 5] };
 
@@ -28,7 +28,7 @@ describe('region', () => {
 });
 
 describe('visibility', () => {
-  const none: Visibility = { layersOff: new Set(), hidden: new Set(), isolated: null, ghost: false, cutAway: new Set() };
+  const none: Visibility = { layersOff: new Set(), hidden: new Set(), isolated: null, ghost: false, cutAway: new Set(), replaced: new Set() };
   const wall = { uid: 'w', layer: 'structure' };
   const door = { uid: 'd', layer: 'finishes' };
   it('isolates one object and hides or ghosts the rest', () => {
@@ -40,6 +40,20 @@ describe('visibility', () => {
     expect(lookOf(door, { ...none, isolated: new Set(['d']), layersOff: new Set(['finishes']) })).toBe('shown'));
   it('lets hide win over isolate', () =>
     expect(lookOf(door, { ...none, isolated: new Set(['d']), hidden: new Set(['d']) })).toBe('hidden'));
+  it('shows one toilet, not two, while a scanned bathroom is on', () => {
+    const at = (uid: string, layer: string, category: string, min: Vec3, max: Vec3) => ({ uid, layer, category, min, max }) as HouseElement;
+    const all = [
+      at('first', 'plumbing', 'Plumbing Fixtures', [1.41, 2.88, 3.6], [1.78, 3.71, 4.3]),
+      at('top', 'plumbing', 'Plumbing Fixtures', [1.47, 5.83, 3.75], [1.84, 6.66, 4.46]),
+      at('pipe', 'plumbing', 'Pipes', [1.5, 2.99, 3.7], [1.6, 3.1, 4.2]),
+      at('scanned', 'room:b1', 'Plumbing', [1.43, 2.88, 3.68], [1.79, 3.72, 4.32]),
+    ];
+    const replaced = replacedBy(all, new Set());
+    expect([...replaced]).toEqual(['first']);
+    expect(replacedBy(all, new Set(['room:b1'])).size).toBe(0);
+    expect(lookOf(all[0]!, { ...none, replaced })).toBe('hidden');
+    expect(lookOf(all[0]!, { ...none, replaced, isolated: new Set(['first']) })).toBe('shown');
+  });
 });
 
 describe('converted models', () => {

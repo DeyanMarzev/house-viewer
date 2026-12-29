@@ -5,7 +5,7 @@
 - [ ] Encrypted backup copy to Google Drive (same guide)
 
 ## Next
-- [ ] Fix the toilets
+- [x] Fix the toilets: a scanned bathroom hides the model's own toilet
 - [ ] Missing flooring
 - [ ] Fix the main 3D model
 - [ ] Fix navigation and selection
