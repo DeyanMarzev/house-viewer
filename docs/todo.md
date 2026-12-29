@@ -7,7 +7,7 @@
 ## Next
 - [x] Fix the toilets: a scanned bathroom hides the model's own toilet
 - [ ] Fix the main 3D model
-- [ ] Fix navigation and selection
+- [x] Fix navigation and selection: Furniture button, Select mode, folding list
 
 ## Scanned rooms
 Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
