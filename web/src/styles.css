@@ -78,7 +78,7 @@ form .check input { width: 17px; height: 17px; margin: 0; accent-color: var(--ac
 
 .tools { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; gap: 4px; max-width: calc(100% - 20px); overflow-x: auto; padding: 4px; background: var(--surface); border-radius: 12px; box-shadow: 0 2px 10px var(--shadow); }
 .tools button { min-height: 38px; padding: 0 13px; border-radius: 9px; font-weight: 500; white-space: nowrap; }
-.tools button:hover:not(:disabled) { background: var(--nav-bg); }
+.tools button:hover:not(:disabled, [aria-pressed='true']) { background: var(--nav-bg); }
 .tools button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
 .cut, .note { position: absolute; left: 50%; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--surface); border-radius: 10px; box-shadow: 0 2px 10px var(--shadow); white-space: nowrap; }
 .cut { top: 14px; }
