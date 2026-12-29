@@ -3,7 +3,7 @@ import { theme, toggleTheme } from '../theme';
 </script>
 
 <template>
-  <button class="btn theme" :aria-label="theme === 'dark' ? 'Use light mode' : 'Use dark mode'" :title="theme === 'dark' ? 'Use light mode' : 'Use dark mode'" @click="toggleTheme">
+  <button class="btn icon theme" :aria-label="theme === 'dark' ? 'Use light mode' : 'Use dark mode'" :title="theme === 'dark' ? 'Use light mode' : 'Use dark mode'" @click="toggleTheme">
     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <template v-if="theme === 'dark'">
         <circle cx="12" cy="12" r="4" />

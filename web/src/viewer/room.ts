@@ -5,6 +5,8 @@ import { levelAt, type HouseElement, type Layer, type Manifest, type Vec3 } from
 
 export interface RoomPart { el: HouseElement; geometry: THREE.BufferGeometry; materials: THREE.MeshStandardMaterial[]; color: string }
 
+export interface Shine { roughness: number; metalness: number; opacity: number }
+
 /** One object as a single shape, with one group per material. */
 function flatten(node: THREE.Object3D, shift: THREE.Vector3) {
   const meshes: THREE.Mesh[] = [];
@@ -35,10 +37,13 @@ function flatten(node: THREE.Object3D, shift: THREE.Vector3) {
     v += ps!.count;
     // Same settings as the house, so a room doesn't look like it came from somewhere else.
     const from = mesh.material as THREE.MeshStandardMaterial;
-    materials.push(new THREE.MeshStandardMaterial({
+    const material = new THREE.MeshStandardMaterial({
       color: from.color, map: from.map, vertexColors: true, roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
       transparent: from.transparent, opacity: from.opacity, depthWrite: !from.transparent,
-    }));
+    });
+    // Only the realistic style uses how shiny it really is.
+    material.userData.shine = { roughness: from.roughness, metalness: from.metalness, opacity: from.opacity } satisfies Shine;
+    materials.push(material);
     g.dispose();
   }
   geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));

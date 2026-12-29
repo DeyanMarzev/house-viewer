@@ -3,9 +3,12 @@ import * as THREE from 'three';
 import { Daylight } from './daylight';
 import { Doors, type Leaf } from './doors';
 import { Outline } from './Outline';
+import { Realistic } from './Realistic';
+import { takeReflection, type Reflection } from './Reflections';
 import { contains, everything, moveSide, overlaps, type Region } from './region';
-import type { RoomPart } from './room';
+import type { RoomPart, Shine } from './room';
 import type { HouseElement, Manifest, Vec3 } from './types';
+import type { RenderStyle } from '../renderStyle';
 import type { Look } from './visibility';
 import { touch, Walker, type WalkInput } from './Walker';
 
@@ -26,6 +29,8 @@ export interface SceneEvents {
 }
 
 const CAP_SIZE = 200;
+/** Phones and tablets get by with less detail. */
+const COARSE = matchMedia('(pointer: coarse)');
 const SKY = '#cfe0ea';
 /** General light. Indoors the eye gets used to less of it, so a walker sees everything a little brighter. */
 const LIGHT = 2.5;
@@ -78,6 +83,11 @@ export class HouseScene {
   private readonly general = new THREE.HemisphereLight('#f7faff', '#e2dace', LIGHT);
   private readonly backdrop = new THREE.Color('#000000');
   private shadowsDirty = true;
+  /** Only there while the realistic style is on. */
+  private realistic: Realistic | null = null;
+  /** What shiny things reflect, by room. */
+  private readonly reflections = new Map<string, Reflection>();
+  private shineDirty = false;
   private selection: string[] = [];
   private hovered: string | null = null;
   private solidDirty = true;
@@ -117,7 +127,7 @@ export class HouseScene {
     this.renderer.shadowMap.autoUpdate = false;
     const { shadow } = this.sun;
     this.sun.castShadow = true;
-    shadow.mapSize.setScalar(matchMedia('(pointer: coarse)').matches ? 2048 : 4096);
+    shadow.mapSize.setScalar(COARSE.matches ? 2048 : 4096);
     shadow.bias = -0.0004;
     shadow.normalBias = 0.02;
     shadow.radius = 2.5;
@@ -275,6 +285,7 @@ export class HouseScene {
       this.house.add(mesh);
       this.items.set(el.uid, { el, mesh, full: materials, look: 'shown', cut });
     }
+    this.shineDirty = true;
     this.buildCaps();
     this.solidDirty = this.worldDirty = this.shadowsDirty = this.dirty = true;
   }
@@ -290,8 +301,75 @@ export class HouseScene {
       }
       this.items.delete(uid);
     }
+    this.reflections.get(id)?.map.dispose();
+    this.reflections.delete(id);
     this.buildCaps();
     this.solidDirty = this.worldDirty = this.shadowsDirty = this.dirty = true;
+  }
+
+  // ---- Style ---------------------------------------------------------------------
+
+  setStyle(style: RenderStyle): void {
+    if ((style === 'realistic') === !!this.realistic) return;
+    if (this.realistic) {
+      this.realistic.dispose();
+      this.realistic = null;
+    } else this.realistic = new Realistic(COARSE.matches ? 10 : 20);
+    this.shineDirty = true;
+    this.fitCanvas();
+    this.dirty = true;
+  }
+
+  /** Gives scanned objects their shine and something to reflect, or takes both away again. */
+  private updateShine(): void {
+    this.shineDirty = false;
+    const rooms = new Map<string, Item[]>();
+    for (const i of this.items.values())
+      if (i.el.layer.startsWith('room:')) rooms.set(i.el.layer, [...(rooms.get(i.el.layer) ?? []), i]);
+    if (this.realistic)
+      for (const [id, items] of rooms) if (!this.reflections.has(id)) this.reflections.set(id, this.reflect(items));
+    for (const [id, items] of rooms) {
+      const reflection = this.realistic ? this.reflections.get(id) : undefined;
+      for (const m of new Set(items.flatMap((i) => i.full)) as Set<THREE.MeshStandardMaterial>) {
+        const shine = m.userData.shine as Shine;
+        m.userData.reflection = reflection;
+        m.envMap = reflection?.map.texture ?? null;
+        m.roughness = reflection ? shine.roughness : 0.85;
+        m.metalness = reflection ? shine.metalness : 0;
+        // Glass shows by what it reflects, so it no longer needs a milky colour to be seen.
+        m.opacity = m.transparent && reflection ? shine.opacity * 0.4 : shine.opacity;
+        m.needsUpdate = true;
+      }
+    }
+  }
+
+  /** The picture is of the whole house, daylight and all, however it is cut open or hidden just now. */
+  private reflect(room: Item[]): Reflection {
+    const box = new THREE.Box3();
+    for (const { el } of room) box.union(new THREE.Box3(new THREE.Vector3(...el.min), new THREE.Vector3(...el.max)));
+    const items = [...this.items.values()];
+    const cut = (planes: THREE.Plane[]) => {
+      for (const m of [this.caster.material, ...items.flatMap((i) => i.full)]) m.clippingPlanes = planes;
+      this.renderer.shadowMap.needsUpdate = true;
+    };
+    const extras = [this.caps, this.sectionBox, ...this.handles.map((h) => h.mesh)];
+    const shown = [...items.map((i) => i.mesh), ...extras].map((o) => [o, o.visible] as const);
+    const drawn = items.map(({ mesh }) => mesh.material);
+    const { background } = this.scene;
+    const { intensity } = this.general;
+    for (const { mesh, full } of items) { mesh.visible = true; mesh.material = full; }
+    for (const o of extras) o.visible = false;
+    this.scene.background = new THREE.Color(SKY);
+    this.general.intensity = LIGHT_WALKING;
+    cut([]);
+    const reflection = takeReflection(this.renderer, this.scene, box, COARSE.matches ? 256 : 512);
+    cut(this.planes);
+    this.scene.background = background;
+    this.general.intensity = intensity;
+    for (const [o, was] of shown) o.visible = was;
+    items.forEach(({ mesh }, i) => { mesh.material = drawn[i]!; });
+    this.shadowsDirty = true;
+    return reflection;
   }
 
   // ---- What is shown ------------------------------------------------------------
@@ -723,6 +801,7 @@ export class HouseScene {
     if (!w || !h) return;
     this.renderer.setSize(w, h, false);
     this.outline.setSize(w, h, this.renderer.getPixelRatio());
+    this.realistic?.setSize(w, h, this.renderer.getPixelRatio());
     this.camera.aspect = w / h;
     this.applyShift();
     this.dirty = true;
@@ -768,9 +847,11 @@ export class HouseScene {
       h.mesh.scale.setScalar(this.camera.position.distanceTo(h.mesh.position) * 0.009);
     }
     if (this.solidDirty) this.updateSolid();
+    if (this.shineDirty) this.updateShine();
     if (this.shadowsDirty) this.renderer.shadowMap.needsUpdate = true;
     this.shadowsDirty = false;
-    this.renderer.render(this.scene, this.camera);
+    if (this.realistic) this.realistic.render(this.renderer, this.scene, this.camera);
+    else this.renderer.render(this.scene, this.camera);
     if (this.outline.active) this.outline.render(this.renderer, this.camera);
   };
 
@@ -784,6 +865,8 @@ export class HouseScene {
     this.outline.dispose();
     this.doorCaster.geometry.dispose();
     this.daylight.dispose();
+    this.realistic?.dispose();
+    for (const r of this.reflections.values()) r.map.dispose();
     this.sun.dispose();
     this.renderer.dispose();
   }

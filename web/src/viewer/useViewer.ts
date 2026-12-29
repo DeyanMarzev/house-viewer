@@ -1,5 +1,6 @@
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { HouseScene } from './HouseScene';
+import { renderStyle } from '../renderStyle';
 import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
 import { download, type Room } from '../api';
@@ -72,6 +73,7 @@ export function useViewer() {
         },
       });
       applyTheme();
+      scene.setStyle(renderStyle.value);
       const res = await fetch(`${MODELS}/manifest.json`);
       if (!res.ok) throw new Error(`The model list could not be loaded (${res.status})`);
       const m = (await res.json()) as Manifest;
@@ -93,6 +95,7 @@ export function useViewer() {
     scene?.setColors(c('--canvas'), c('--accent'), c('--heat'));
   }
   watch(theme, applyTheme);
+  watch(renderStyle, (s) => scene?.setStyle(s));
 
   function applyLooks() {
     const now: Visibility = { ...(view as Omit<Visibility, 'cutAway'>), cutAway: cutAway.value };

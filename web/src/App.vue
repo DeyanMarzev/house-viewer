@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DocumentList from './components/DocumentList.vue';
 import ObjectDetails from './components/ObjectDetails.vue';
 import ObjectList from './components/ObjectList.vue';
+import SettingsButton from './components/SettingsButton.vue';
 import ThemeButton from './components/ThemeButton.vue';
 import ThumbStick from './components/ThumbStick.vue';
 import { useWalkKeys } from './useWalkKeys';
@@ -25,8 +26,10 @@ const summary = computed(() => {
 
 function onKey(e: KeyboardEvent) {
   if (e.target instanceof HTMLTextAreaElement) return;
-  if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+  if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox' && e.target.type !== 'radio') return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // Escape closes the settings, nothing else.
+  if (document.querySelector('[popover]:popover-open')) return;
   if (e.key === 'Escape') {
     if (walk.value !== 'off' && !selection.value.size) viewer.stopWalk();
     else viewer.pick(null);
@@ -55,6 +58,7 @@ const reload = () => location.reload();
         <button :aria-pressed="!floor" @click="viewer.showFloor(null)">All<span class="wide-only">&nbsp;floors</span></button>
         <button v-for="l in manifest?.levels ?? []" :key="l.id" :aria-pressed="floor === l.id" @click="viewer.showFloor(l.id)">{{ l.name }}</button>
       </div>
+      <SettingsButton />
       <ThemeButton />
       <span v-if="me" class="who" :title="me.email">{{ me.email.split('@')[0] }} · {{ me.role }}</span>
     </header>
@@ -65,6 +69,7 @@ const reload = () => location.reload();
           <button :aria-pressed="tab === 'objects'" @click="tab = 'objects'">Objects</button>
           <button :aria-pressed="tab === 'documents'" @click="tab = 'documents'">Documents<span v-if="items.length">&nbsp;{{ items.length }}</span></button>
         </div>
+        <SettingsButton />
         <ThemeButton />
       </div>
       <ObjectList v-show="tab === 'objects'" :viewer="viewer" :docs="docs" />

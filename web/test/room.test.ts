@@ -28,7 +28,7 @@ function glb(origin: number[]): ArrayBuffer {
       { name: 'Unknown', mesh: 0, extras: { id: 'other' } },
     ],
     meshes: [{ primitives: [primitive(0), primitive(1)] }],
-    materials: [{}, { alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4] } }],
+    materials: [{ pbrMetallicRoughness: { metallicFactor: 1, roughnessFactor: 0.1 } }, { alphaMode: 'BLEND', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.4], metallicFactor: 0, roughnessFactor: 0.5 } }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [1, 3, 1], max: [2, 4, 1] },
       { bufferView: 1, componentType: 5120, normalized: true, count: 3, type: 'VEC3' },
@@ -65,6 +65,14 @@ describe('scanned rooms', () => {
     expect(part!.materials.map((m) => [m.transparent, m.opacity])).toEqual([[false, 1], [true, 0.4]]);
     expect([...part!.geometry.getAttribute('normal').array.slice(0, 4)]).toEqual([0, 0, 127, 0]);
     expect([...part!.geometry.getAttribute('color').array.slice(0, 4)]).toEqual([65535, 0, 0, 65535]);
+  });
+  it('look like the house, but remember how shiny they really are', async () => {
+    const { parts } = await readRoom(glb([10, 20, 0]), room, 'room:r', house);
+    const { materials } = parts[0]!;
+    expect(materials.map((m) => [m.roughness, m.metalness])).toEqual([[0.85, 0], [0.85, 0]]);
+    expect(materials.map((m) => m.userData.shine)).toEqual([
+      { roughness: 0.1, metalness: 1, opacity: 1 }, { roughness: 0.5, metalness: 0, opacity: 0.4 },
+    ]);
   });
   it('stay in place when the house’s middle has moved', async () => {
     const { parts } = await readRoom(glb([11, 22, 0]), room, 'room:r', house);

@@ -4,6 +4,12 @@
 - [ ] Put it online: [pi-setup.md](pi-setup.md)
 - [ ] Encrypted backup copy to Google Drive (same guide)
 
+## Next
+- [ ] Fix the toilets
+- [ ] Missing flooring
+- [ ] Fix the main 3D model
+- [ ] Fix navigation and selection
+
 ## Scanned rooms
 Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
 

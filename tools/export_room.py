@@ -91,6 +91,16 @@ def to_srgb(c):
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 0) ** (1 / 2.4) - 0.055)
 
 
+def shine(m):
+    """(how metallic, how rough), in steps so that near-equal materials are still drawn together."""
+    b = next((n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None) if m and m.use_nodes else None
+    if not b:
+        return 0.0, 0.85
+    metal, rough = b.inputs["Metallic"], b.inputs["Roughness"]
+    return (0.0 if metal.is_linked else round(metal.default_value, 1),
+            0.85 if rough.is_linked else min(1.0, max(0.05, round(rough.default_value * 10) / 10)))
+
+
 def upstream_image(socket, depth=0):
     if not socket.is_linked or depth > 8:
         return None
@@ -269,11 +279,11 @@ def accessor(array, kind, component, target, normalized=False, stride=None, **ex
 material_numbers = {}
 
 
-def material_number(opacity, tex):
+def material_number(opacity, tex, metal, rough):
     """Plain colours are stored per corner, so hundreds of book colours still need one material."""
-    key = (opacity, tex)
+    key = (opacity, tex, metal, rough)
     if key not in material_numbers:
-        pbr = {"metallicFactor": 0, "roughnessFactor": 0.85, "baseColorFactor": [1, 1, 1, opacity]}
+        pbr = {"metallicFactor": metal, "roughnessFactor": rough, "baseColorFactor": [1, 1, 1, opacity]}
         if tex is not None:
             pbr["baseColorTexture"] = {"index": tex}
         m = {"pbrMetallicRoughness": pbr, "doubleSided": True}
@@ -313,7 +323,7 @@ for c in config["objects"]:
                 a = turn[2]
                 q = q @ np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]]) + loc[:2]
             rgba = np.tile(np.array([*np.clip(color, 0, 1), 1.0]) * 65535, (pick.sum(), 1))
-            buckets.setdefault(material_number(opacity, tex), []).append((p[pick], n[pick], q * [1, -1] + [0, 1], rgba))
+            buckets.setdefault(material_number(opacity, tex, *shine(slots[s] if s < len(slots) else None)), []).append((p[pick], n[pick], q * [1, -1] + [0, 1], rgba))
     everything = np.concatenate(everything)
     primitives = []
     count = 0
