@@ -3,7 +3,6 @@ import type { HouseElement } from './types';
 export type Look = 'shown' | 'ghost' | 'hidden';
 
 export interface Visibility {
-  layersOff: ReadonlySet<string>;
   hidden: ReadonlySet<string>;
   /** Only these are shown; null when nothing is isolated. */
   isolated: ReadonlySet<string> | null;
@@ -16,8 +15,10 @@ export interface Visibility {
 }
 
 /** The house's fixtures, such as a toilet, standing where a scanned room that is switched on has its own. */
-export function replacedBy(all: HouseElement[], layersOff: ReadonlySet<string>): Set<string> {
-  const scanned = all.filter((e) => e.category === 'Plumbing' && e.layer.startsWith('room:') && !layersOff.has(e.layer));
+export function replacedBy(all: HouseElement[], hidden: ReadonlySet<string>): Set<string> {
+  // Hiding just the scanned toilet must not bring the other one back.
+  const on = new Set(all.filter((e) => e.layer.startsWith('room:') && !hidden.has(e.uid)).map((e) => e.layer));
+  const scanned = all.filter((e) => e.category === 'Plumbing' && on.has(e.layer));
   const inside = (e: HouseElement, by: HouseElement) =>
     e.min.every((low, k) => { const middle = (low + e.max[k]!) / 2; return middle > by.min[k]! && middle < by.max[k]!; });
   return new Set(all.filter((e) => e.category === 'Plumbing Fixtures' && scanned.some((s) => inside(e, s))).map((e) => e.uid));
@@ -25,9 +26,9 @@ export function replacedBy(all: HouseElement[], layersOff: ReadonlySet<string>):
 
 export function lookOf(e: Pick<HouseElement, 'uid' | 'layer'>, v: Visibility): Look {
   if (v.hidden.has(e.uid)) return 'hidden';
-  // Something isolated on purpose shows even if its layer is switched off.
+  // Something isolated on purpose shows even if a cut view would leave it out.
   if (v.isolated?.has(e.uid)) return 'shown';
-  if (v.layersOff.has(e.layer) || v.cutAway.has(e.layer) || v.replaced.has(e.uid)) return 'hidden';
+  if (v.cutAway.has(e.layer) || v.replaced.has(e.uid)) return 'hidden';
   if (v.isolated) return v.ghost ? 'ghost' : 'hidden';
   return 'shown';
 }

@@ -1,9 +1,11 @@
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import { HouseScene } from './HouseScene';
+import { rememberFurniture, wantsFurniture } from '../furniture';
 import { renderStyle } from '../renderStyle';
 import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
 import { download, type Room } from '../api';
+import { levelFromName, levelOf, shownOf, type Shown } from './groups';
 import { elementName, levelAt, type HouseElement, type Manifest } from './types';
 import { lookOf, replacedBy, type Visibility } from './visibility';
 
@@ -24,9 +26,10 @@ export function useViewer() {
   const byUid = computed(() => new Map(manifest.value?.elements.map((e) => [e.uid, e])));
   const selection = shallowRef<ReadonlySet<string>>(new Set());
   const hovered = shallowRef<{ el: HouseElement; x: number; y: number } | null>(null);
+  /** Off: the model is only looked at. On: objects can be pointed at and picked. */
+  const selecting = ref(false);
   const multi = ref(false);
   const view = reactive({
-    layersOff: new Set<string>(),
     hidden: new Set<string>(),
     isolated: null as Set<string> | null,
     ghost: false,
@@ -47,7 +50,7 @@ export function useViewer() {
     const f = level.value ? floorRegion(cut.value - SKIM) : everything();
     return box.value ? intersect(f, box.value) : f;
   });
-  const changed = computed(() => !!(view.isolated || view.hidden.size || floor.value || box.value || view.layersOff.size));
+  const changed = computed(() => !!(view.isolated || floor.value || box.value || [...view.hidden].some((u) => !furnitureOff.value.has(u))));
 
   const houseBounds = (): Region =>
     union(manifest.value!.elements.filter((e) => e.layer === 'structure')) ?? { min: [-5, 0, -5], max: [5, 9, 5] };
@@ -59,8 +62,11 @@ export function useViewer() {
   async function start(canvas: HTMLCanvasElement) {
     try {
       scene = new HouseScene(canvas, {
-        pick: (uid, add, x, y) => (walk.value === 'placing' ? walkFrom(x, y) : pick(uid, add || multi.value)),
-        walkEnded: () => { walk.value = 'off'; },
+        pick: (uid, add, x, y) => {
+          if (walk.value === 'placing') walkFrom(x, y);
+          else if (selecting.value) pick(uid, add || multi.value);
+        },
+        walkEnded: () => { walk.value = 'off'; selecting.value = false; },
         hover: (uid, x, y) => {
           const el = uid ? byUid.value.get(uid) : undefined;
           if (hovered.value?.el !== el) scene?.setHover(el && !selection.value.has(el.uid) ? el.uid : null);
@@ -107,7 +113,7 @@ export function useViewer() {
   ));
   // One that is selected still shows, so it can be found from the list or a link.
   const replaced = computed(() => new Set(
-    [...replacedBy(manifest.value?.elements ?? [], view.layersOff)].filter((u) => !selection.value.has(u)),
+    [...replacedBy(manifest.value?.elements ?? [], view.hidden)].filter((u) => !selection.value.has(u)),
   ));
   watch([view, () => [...cutAway.value].join(), () => [...replaced.value].join()], () => {
     applyLooks();
@@ -120,6 +126,14 @@ export function useViewer() {
     const only = selection.value.size === 1 ? [...selection.value][0]! : null;
     history.replaceState(null, '', only ? `#object=${encodeURIComponent(only)}` : location.pathname);
   });
+
+  watch(selecting, (on) => scene?.setPicking(on));
+  function setSelecting(on: boolean) {
+    selecting.value = on;
+    if (on) return;
+    multi.value = false;
+    selection.value = new Set();
+  }
 
   function openHash() {
     const uid = uidFromHash();
@@ -137,13 +151,24 @@ export function useViewer() {
     selection.value = next;
   }
 
+  const layerItems = (id: string) => manifest.value?.elements.filter((e) => e.layer === id) ?? [];
+  function setShown(els: readonly HouseElement[], on: boolean) {
+    const next = new Set(view.hidden);
+    for (const e of els) if (on) next.delete(e.uid); else next.add(e.uid);
+    view.hidden = next;
+  }
+  /** A tick in the list: all of it off if all of it was on, or else all of it on. */
+  const toggleShown = (els: readonly HouseElement[]) => setShown(els, shownOf(els, view.hidden) !== 'on');
+
   /** Makes sure objects chosen from a list can be seen, undoing only what hides them. */
   function reveal(els: HouseElement[]) {
-    for (const e of els) {
-      view.hidden.delete(e.uid);
-      if (view.isolated && !view.isolated.has(e.uid)) view.isolated = null;
-      if (!view.isolated) view.layersOff.delete(e.layer);
+    // One object from a layer or room that is switched off brings the rest with it.
+    for (const id of new Set(els.map((e) => e.layer))) {
+      const all = layerItems(id);
+      if (shownOf(all, view.hidden) === 'off') setShown(all, true);
     }
+    setShown(els, true);
+    if (view.isolated && els.some((e) => !view.isolated!.has(e.uid))) view.isolated = null;
     if (els.some((e) => !overlaps(region.value, e.min, e.max))) {
       floor.value = null;
       box.value = null;
@@ -192,8 +217,10 @@ export function useViewer() {
     const layer = roomLayer({ id });
     const m = manifest.value;
     if (!m?.layers.some((l) => l.id === layer)) return;
+    wanted.delete(id);
     const gone = new Set(m.elements.filter((e) => e.layer === layer).map((e) => e.uid));
     selection.value = new Set([...selection.value].filter((u) => !gone.has(u)));
+    view.hidden = new Set([...view.hidden].filter((u) => !gone.has(u)));
     if (hovered.value && gone.has(hovered.value.el.uid)) hovered.value = null;
     if (view.isolated && [...view.isolated].every((u) => gone.has(u))) view.isolated = null;
     scene?.setHover(null);
@@ -209,25 +236,76 @@ export function useViewer() {
     for (const old of before) {
       const now = list.find((r) => r.id === old.id);
       if (now?.file === old.file) continue;
-      const open = roomLoaded(old);
+      const open = roomShown(old) !== 'off';
       closeRoom(old.id);
-      if (now && open) void openRoom(now);
+      if (now && open) void showRooms([now]);
     }
     if (status.value === 'ready') openHash();
+    if (list.length && !restored) {
+      restored = true;
+      if (wantsFurniture()) void showRooms(list);
+    }
   }
+  let restored = false;
 
   const roomOf = (uid: string) => rooms.value.find((r) => r.objects.some((o) => o.uid === uid));
 
-  async function toggleRoom(r: Room) {
-    if (roomLoaded(r)) toggleLayer(roomLayer(r));
-    else await showRoom(r);
+  /** Rooms asked for, loaded or not. Taking one out stops it from appearing once it has loaded. */
+  const wanted = reactive(new Set<string>());
+  const waiting = (r: Room) => wanted.has(r.id) && !roomLoaded(r);
+  const roomShown = (r: Room): Shown => (roomLoaded(r) ? shownOf(layerItems(roomLayer(r)), view.hidden) : wanted.has(r.id) ? 'on' : 'off');
+  const roomLevel = (r: Room) => (roomLoaded(r) ? levelOf(layerItems(roomLayer(r))) : levelFromName(r.name, manifest.value?.levels ?? []));
+
+  /** Shows rooms without moving the camera, those on the floor being looked at first. */
+  async function showRooms(list: Room[]) {
+    for (const r of list) wanted.add(r.id);
+    setShown(list.flatMap((r) => layerItems(roomLayer(r))), true);
+    const levels = manifest.value?.levels.map((l) => l.id) ?? [];
+    const height = scene?.standing ?? null;
+    const here = levels.indexOf((height === null ? floor.value : levelAt(height + 0.1, manifest.value!.levels)) ?? levels[0]!);
+    const away = (r: Room) => Math.abs(levels.indexOf(roomLevel(r) ?? '') - here);
+    const order = list.filter((r) => !roomLoaded(r)).sort((a, b) => away(a) - away(b));
+    for (const r of order) {
+      if (!wanted.has(r.id)) continue;
+      await openRoom(r);
+      if (!roomLoaded(r)) wanted.delete(r.id);
+      else if (!wanted.has(r.id)) setShown(layerItems(roomLayer(r)), false);
+    }
   }
+  function hideRooms(list: Room[]) {
+    for (const r of list) {
+      wanted.delete(r.id);
+      if (roomState.get(r.id) !== 'loading') roomState.delete(r.id);
+    }
+    setShown(list.flatMap((r) => layerItems(roomLayer(r))), false);
+  }
+  const toggleRooms = (list: Room[]) => (list.every((r) => roomShown(r) === 'on') ? hideRooms(list) : void showRooms(list));
+
+  /** All scanned rooms at once. */
+  const furniture = computed(() => ({
+    on: rooms.value.some((r) => roomShown(r) !== 'off'),
+    waiting: rooms.value.filter(waiting).length,
+    failed: rooms.value.filter((r) => (roomState.get(r.id) ?? 'loading') !== 'loading').length,
+  }));
+  /** Everything in rooms that are switched off as a whole: that is a choice of its own, which "Show all" leaves alone. */
+  const furnitureOff = computed(() => new Set(
+    rooms.value.filter((r) => roomLoaded(r) && roomShown(r) === 'off').flatMap((r) => layerItems(roomLayer(r)).map((e) => e.uid)),
+  ));
+  function toggleFurniture() {
+    const on = !furniture.value.on;
+    rememberFurniture(on);
+    if (on) void showRooms(rooms.value);
+    else hideRooms(rooms.value);
+  }
+
+  /** Goes to look at one room, with the house cut open at its floor. */
   async function showRoom(r: Room) {
-    view.layersOff.delete(roomLayer(r));
-    await openRoom(r);
-    const all = manifest.value?.elements.filter((e) => e.layer === roomLayer(r)) ?? [];
-    const around = union(all);
-    if (!around || !openUp(all[0]!.level)) return;
+    await showRooms([r]);
+    const around = union(layerItems(roomLayer(r)));
+    if (!around) return;
+    view.isolated = null;
+    box.value = null;
+    showFloor(roomLevel(r));
     scene?.fitRegion({ min: around.min, max: [around.max[0], cut.value, around.max[2]] });
   }
 
@@ -290,8 +368,7 @@ export function useViewer() {
   }
 
   function showAll() {
-    view.layersOff = new Set();
-    view.hidden = new Set();
+    view.hidden = new Set(furnitureOff.value);
     view.isolated = null;
     floor.value = null;
     box.value = null;
@@ -313,7 +390,7 @@ export function useViewer() {
   function startWalk() {
     walk.value = 'placing';
     walkHint.value = '';
-    selection.value = new Set();
+    setSelecting(false);
     listWas = listOpen.value && wide.matches;
     listOpen.value = false;
     // From outside, the only place to stand would be the roof.
@@ -337,6 +414,7 @@ export function useViewer() {
   }
 
   function stopWalk() {
+    setSelecting(false);
     if (walk.value === 'placing') { walk.value = 'off'; return; }
     const height = scene?.stopWalk();
     walk.value = 'off';
@@ -346,10 +424,6 @@ export function useViewer() {
     if (level.value) cut.value = level.value.elevation + CUT;
   }
 
-  function toggleLayer(id: string) {
-    if (!view.layersOff.delete(id)) view.layersOff.add(id);
-  }
-
   function dispose() {
     removeEventListener('hashchange', openHash);
     scene?.dispose();
@@ -357,10 +431,11 @@ export function useViewer() {
   }
 
   return {
-    manifest, status, error, progress, selection, selected, hovered, multi, view, floor, cut, level, box, changed, byUid, listOpen,
-    rooms, roomState, roomLoaded, roomLayer, roomOf, setRooms, toggleRoom, showRoom,
+    manifest, status, error, progress, selection, selected, hovered, selecting, setSelecting, multi, view, floor, cut, level, box, changed, byUid, listOpen,
+    rooms, roomState, roomLoaded, roomLayer, roomOf, roomShown, roomLevel, setRooms, toggleRooms, showRoom, furniture, toggleFurniture,
+    layerItems, toggleShown,
     walk, walkHint, startWalk, stopWalk, steer: (i: Parameters<HouseScene['steer']>[0]) => scene?.steer(i),
-    start, dispose, pick, goTo, selectMany, isolate, hide, showFloor, toggleBox, showAll, home, top, toggleLayer,
+    start, dispose, pick, goTo, selectMany, isolate, hide, showFloor, toggleBox, showAll, home, top,
     fitSelection: () => scene?.fit([...selection.value]),
     name: elementName,
   };

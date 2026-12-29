@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DocumentList from './components/DocumentList.vue';
+import FurnitureButton from './components/FurnitureButton.vue';
 import ObjectDetails from './components/ObjectDetails.vue';
 import ObjectList from './components/ObjectList.vue';
 import SettingsButton from './components/SettingsButton.vue';
@@ -12,7 +13,7 @@ import { elementName } from './viewer/types';
 import { useViewer } from './viewer/useViewer';
 
 const viewer = useViewer();
-const { status, error, progress, hovered, floor, cut, level, box, changed, selection, multi, view, manifest, listOpen, walk, walkHint } = viewer;
+const { status, error, progress, hovered, floor, cut, level, box, changed, selection, selecting, multi, furniture, view, manifest, listOpen, walk, walkHint } = viewer;
 useWalkKeys(viewer);
 const canvas = ref<HTMLCanvasElement>();
 const docs = useDocs();
@@ -31,11 +32,13 @@ function onKey(e: KeyboardEvent) {
   // Escape closes the settings, nothing else.
   if (document.querySelector('[popover]:popover-open')) return;
   if (e.key === 'Escape') {
-    if (walk.value !== 'off' && !selection.value.size) viewer.stopWalk();
-    else viewer.pick(null);
-  } else if (walk.value !== 'off') return;
-  else if (e.key === 'i') viewer.isolate();
-  else if (e.key === 'h' && selection.value.size) viewer.hide();
+    if (selection.value.size) viewer.pick(null);
+    else if (selecting.value) viewer.setSelecting(false);
+    else if (walk.value !== 'off') viewer.stopWalk();
+  } else if (walk.value !== 'off') {
+    if (e.key === 'f' && !e.repeat && rooms.value?.length) viewer.toggleFurniture();
+  } else if (e.key === 'i' && selecting.value) viewer.isolate();
+  else if (e.key === 'h' && selecting.value && selection.value.size) viewer.hide();
   else if (e.key === 'a') viewer.showAll();
   else if (e.key === 'f' && selection.value.size) viewer.fitSelection();
 }
@@ -76,7 +79,7 @@ const reload = () => location.reload();
       <DocumentList v-if="tab === 'documents'" :viewer="viewer" :docs="docs" />
     </aside>
 
-    <main class="stage">
+    <main class="stage" :class="{ selecting }">
       <canvas ref="canvas" aria-label="3D model of the house" />
 
       <div v-if="status === 'loading'" class="cover" role="status">
@@ -97,22 +100,30 @@ const reload = () => location.reload();
         </label>
         <p v-if="walk !== 'off'" class="note walk" role="status">
           <span v-if="walk === 'placing'">{{ walkHint }}<span class="mouse-only">Click</span><span class="touch-only">Tap</span> the floor where you want to stand</span>
-          <template v-else><span class="mouse-only">W A S D to walk, Shift to hurry, drag to look</span><span class="touch-only">Left thumb walks, right thumb looks</span></template>
+          <template v-else><span class="mouse-only">W A S D to walk, Shift to hurry, drag to look, F for furniture</span><span class="touch-only">Left thumb walks, right thumb looks</span></template>
         </p>
         <ThumbStick v-if="walk === 'on'" class="touch-only" @steer="viewer.steer" />
         <p v-if="summary && walk === 'off'" class="note">
           {{ summary }}
           <label><input v-model="view.ghost" type="checkbox" /> Keep the rest faint</label>
         </p>
+        <p v-else-if="furniture.failed" class="note" role="alert">{{ furniture.failed === 1 ? 'One room' : `${furniture.failed} rooms` }} didn’t load</p>
+        <p v-else-if="selecting && !selection.size" class="note"><span><span class="mouse-only">Click</span><span class="touch-only">Tap</span> an object to see what it is</span></p>
         <div v-if="walk !== 'off'" class="tools" role="toolbar" aria-label="Walk">
+          <template v-if="walk === 'on'">
+            <FurnitureButton :viewer="viewer" />
+            <button :aria-pressed="selecting" @click="viewer.setSelecting(!selecting)">Select</button>
+          </template>
           <button @click="viewer.stopWalk()">{{ walk === 'on' ? 'Stop walking' : 'Cancel' }}</button>
         </div>
         <div v-else class="tools" role="toolbar" aria-label="View">
           <button @click="viewer.startWalk()">Walk</button>
+          <FurnitureButton :viewer="viewer" />
+          <button :aria-pressed="selecting" @click="viewer.setSelecting(!selecting)">Select</button>
+          <button v-if="selecting" :aria-pressed="multi" @click="multi = !multi">Select several</button>
           <button @click="viewer.home()">Whole house</button>
           <button @click="viewer.top()">From above</button>
           <button :aria-pressed="!!box" @click="viewer.toggleBox()">Section box</button>
-          <button :aria-pressed="multi" @click="multi = !multi">Select several</button>
           <button :disabled="!changed" @click="viewer.showAll()">Show all</button>
         </div>
       </template>

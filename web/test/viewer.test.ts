@@ -28,7 +28,7 @@ describe('region', () => {
 });
 
 describe('visibility', () => {
-  const none: Visibility = { layersOff: new Set(), hidden: new Set(), isolated: null, ghost: false, cutAway: new Set(), replaced: new Set() };
+  const none: Visibility = { hidden: new Set(), isolated: null, ghost: false, cutAway: new Set(), replaced: new Set() };
   const wall = { uid: 'w', layer: 'structure' };
   const door = { uid: 'd', layer: 'finishes' };
   it('isolates one object and hides or ghosts the rest', () => {
@@ -36,8 +36,8 @@ describe('visibility', () => {
     expect([lookOf(door, v), lookOf(wall, v)]).toEqual(['shown', 'hidden']);
     expect(lookOf(wall, { ...v, ghost: true })).toBe('ghost');
   });
-  it('shows an isolated object even when its layer is off', () =>
-    expect(lookOf(door, { ...none, isolated: new Set(['d']), layersOff: new Set(['finishes']) })).toBe('shown'));
+  it('shows an isolated object even when a cut leaves its layer out', () =>
+    expect(lookOf(door, { ...none, isolated: new Set(['d']), cutAway: new Set(['finishes']) })).toBe('shown'));
   it('lets hide win over isolate', () =>
     expect(lookOf(door, { ...none, isolated: new Set(['d']), hidden: new Set(['d']) })).toBe('hidden'));
   it('shows one toilet, not two, while a scanned bathroom is on', () => {
@@ -47,10 +47,13 @@ describe('visibility', () => {
       at('top', 'plumbing', 'Plumbing Fixtures', [1.47, 5.83, 3.75], [1.84, 6.66, 4.46]),
       at('pipe', 'plumbing', 'Pipes', [1.5, 2.99, 3.7], [1.6, 3.1, 4.2]),
       at('scanned', 'room:b1', 'Plumbing', [1.43, 2.88, 3.68], [1.79, 3.72, 4.32]),
+      at('towels', 'room:b1', 'Soft furnishings', [1.33, 3.4, 3], [1.41, 4.22, 3.5]),
     ];
     const replaced = replacedBy(all, new Set());
     expect([...replaced]).toEqual(['first']);
-    expect(replacedBy(all, new Set(['room:b1'])).size).toBe(0);
+    expect(replacedBy(all, new Set(['scanned', 'towels'])).size).toBe(0);
+    // Hiding only the scanned toilet leaves no toilet, not the other one.
+    expect(replacedBy(all, new Set(['scanned'])).size).toBe(1);
     expect(lookOf(all[0]!, { ...none, replaced })).toBe('hidden');
     expect(lookOf(all[0]!, { ...none, replaced, isolated: new Set(['first']) })).toBe('shown');
   });

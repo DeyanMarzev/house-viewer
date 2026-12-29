@@ -89,7 +89,7 @@ const day = (s: string | null) => (s ? new Date(s).toLocaleDateString('en-GB', {
         </li>
       </ul>
       <p v-if="!list.length" class="quiet">
-        {{ query ? 'Nothing matches.' : showBin ? 'The bin is empty.' : 'Nothing attached yet. Click an object in the model to add a link, file or note.' }}
+        {{ query ? 'Nothing matches.' : showBin ? 'The bin is empty.' : 'Nothing attached yet. Press Select, then an object in the model, to add a link, file or note.' }}
       </p>
     </template>
   </div>

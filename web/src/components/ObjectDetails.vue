@@ -49,8 +49,10 @@ const summary = computed(() => {
       </button>
     </header>
     <div class="actions">
-      <button class="btn primary" @click="v.isolate()">Isolate</button>
-      <button class="btn" @click="v.hide()">Hide</button>
+      <template v-if="v.selecting.value">
+        <button class="btn primary" @click="v.isolate()">Isolate</button>
+        <button class="btn" @click="v.hide()">Hide</button>
+      </template>
       <button class="btn" @click="v.fitSelection()">Zoom</button>
     </div>
     <template v-if="one && size">
@@ -64,7 +66,7 @@ const summary = computed(() => {
         <dt>Depth</dt><dd>{{ m(size.d) }}</dd>
         <dt>Height</dt><dd>{{ m(size.h) }}</dd>
       </dl>
-      <button v-if="same.length > 1" class="link wide" @click="v.selectMany(same)">Select all {{ same.length }} of this type</button>
+      <button v-if="same.length > 1 && v.selecting.value" class="link wide" @click="v.selectMany(same)">Select all {{ same.length }} of this type</button>
     </template>
     <dl v-else class="sum">
       <template v-for="[k, n] in summary" :key="k"><dt>{{ k }}</dt><dd>{{ n }}</dd></template>

@@ -6,7 +6,6 @@
 
 ## Next
 - [x] Fix the toilets: a scanned bathroom hides the model's own toilet
-- [ ] Missing flooring
 - [ ] Fix the main 3D model
 - [ ] Fix navigation and selection
 
@@ -24,7 +23,7 @@ Real rooms, filmed and rebuilt in Blender, as a layer over the Revit model.
    `blender -b ROOM.blend -P tools/export_room.py -- ROOM.json ROOM.glb`. The top of that script
    explains `ROOM.json`, which stays with the `.blend`. The script lines the room up by its Revit
    walls and gives every object a permanent ID, so documents survive a new export.
-4. **Add room** in the viewer, as admin: Browse, Objects, Scanned rooms. The file goes to the Pi's
+4. **Add room** in the viewer, as admin: Browse, Objects, Manage rooms. The file goes to the Pi's
    SSD, behind the sign-in, and into the weekly backup. Adding the same room again replaces it;
    the last five versions are kept, and an admin can go back to one or put back a removed room.
 

@@ -90,6 +90,7 @@ export class HouseScene {
   private shineDirty = false;
   private selection: string[] = [];
   private hovered: string | null = null;
+  private picking = false;
   private solidDirty = true;
   private readonly sectionBox = boxLines('#c2410c');
   private readonly handles: Handle[] = [];
@@ -390,6 +391,12 @@ export class HouseScene {
     this.updateTargets();
   }
 
+  /** Whether objects are pointed out under the mouse. */
+  setPicking(on: boolean): void {
+    this.picking = on;
+    if (!on) this.events.hover(null, 0, 0);
+  }
+
   setHover(uid: string | null): void {
     this.hovered = uid;
     this.updateTargets();
@@ -602,6 +609,9 @@ export class HouseScene {
     return true;
   }
 
+  /** How high the walker stands. */
+  get standing(): number | null { return this.walker?.feet.y ?? null; }
+
   /** Back to the normal view. Returns how high they were standing. */
   stopWalk(): number | null {
     const walker = this.walker;
@@ -775,7 +785,7 @@ export class HouseScene {
     if (e.pointerType !== 'mouse' || e.buttons) { this.events.hover(null, 0, 0); return; }
     const handle = this.handleAt(e.clientX, e.clientY, false);
     this.canvas.style.cursor = handle ? 'grab' : '';
-    this.events.hover(handle ? null : this.pickAt(e.clientX, e.clientY), e.clientX, e.clientY);
+    if (this.picking) this.events.hover(handle ? null : this.pickAt(e.clientX, e.clientY), e.clientX, e.clientY);
   };
 
   private onUp = (e: PointerEvent): void => {
