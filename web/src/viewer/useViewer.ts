@@ -6,12 +6,15 @@ import { theme } from '../theme';
 import { everything, floorRegion, grow, intersect, overlaps, union, type Region } from './region';
 import { download, type Room } from '../api';
 import { levelFromName, levelOf, shownOf, type Shown } from './groups';
+import { forget, undoStep, type HideStep } from './hides';
 import { elementName, levelAt, type HouseElement, type Manifest } from './types';
 import { lookOf, replacedBy, type Visibility } from './visibility';
 
 const MODELS = '/models';
 /** Where a floor is cut, in metres above it: the usual height for a floor plan. */
 const CUT = 1.2;
+/** How long the offer to undo stays, in milliseconds. Ctrl+Z works after that too. */
+const OFFER = 8000;
 /** Cut just under the chosen height, or a sill at exactly that height shows as a paper-thin slab. */
 const SKIM = 0.005;
 const uidFromHash = () => decodeURIComponent(location.hash.match(/^#object=(.+)$/)?.[1] ?? '');
@@ -277,7 +280,10 @@ export function useViewer() {
       wanted.delete(r.id);
       if (roomState.get(r.id) !== 'loading') roomState.delete(r.id);
     }
-    setShown(list.flatMap((r) => layerItems(roomLayer(r))), false);
+    const items = list.flatMap((r) => layerItems(roomLayer(r)));
+    // Undo must not bring back a single chair from a room that is switched off.
+    steps = forget(steps, new Set(items.map((e) => e.uid)));
+    setShown(items, false);
   }
   const toggleRooms = (list: Room[]) => (list.every((r) => roomShown(r) === 'on') ? hideRooms(list) : void showRooms(list));
 
@@ -344,9 +350,33 @@ export function useViewer() {
     scene?.fit(uids);
   }
 
+  let steps: HideStep[] = [];
+  /** Says what was just hidden, with a button to undo it. */
+  const justHid = ref('');
+  let offer = 0;
   function hide() {
+    const els = selected.value;
+    if (!els.length) return;
+    steps = [...steps, els.map((e) => e.uid)];
     view.hidden = new Set([...view.hidden, ...selection.value]);
     selection.value = new Set();
+    justHid.value = els.length === 1 ? elementName(els[0]!) : `${els.length} objects`;
+    clearTimeout(offer);
+    offer = window.setTimeout(() => { justHid.value = ''; }, OFFER);
+  }
+
+  function undoHide() {
+    const { back, left } = undoStep(steps, view.hidden);
+    steps = left;
+    justHid.value = '';
+    show(back.flatMap((u) => byUid.value.get(u) ?? []));
+  }
+
+  /** Everything hidden, the latest first, apart from rooms that are switched off. */
+  const hiddenNow = computed(() => [...view.hidden].reverse().filter((u) => !furnitureOff.value.has(u)).flatMap((u) => byUid.value.get(u) ?? []));
+  function show(els: readonly HouseElement[]) {
+    setShown(els, true);
+    justHid.value = '';
   }
 
   function showFloor(id: string | null) {
@@ -369,6 +399,7 @@ export function useViewer() {
 
   function showAll() {
     view.hidden = new Set(furnitureOff.value);
+    justHid.value = '';
     view.isolated = null;
     floor.value = null;
     box.value = null;
@@ -426,6 +457,7 @@ export function useViewer() {
 
   function dispose() {
     removeEventListener('hashchange', openHash);
+    clearTimeout(offer);
     scene?.dispose();
     scene = null;
   }
@@ -435,7 +467,7 @@ export function useViewer() {
     rooms, roomState, roomLoaded, roomLayer, roomOf, roomShown, roomLevel, setRooms, toggleRooms, showRoom, furniture, toggleFurniture,
     layerItems, toggleShown,
     walk, walkHint, startWalk, stopWalk, steer: (i: Parameters<HouseScene['steer']>[0]) => scene?.steer(i),
-    start, dispose, pick, goTo, selectMany, isolate, hide, showFloor, toggleBox, showAll, home, top,
+    start, dispose, pick, goTo, selectMany, isolate, hide, undoHide, justHid, hiddenNow, show, showFloor, toggleBox, showAll, home, top,
     fitSelection: () => scene?.fit([...selection.value]),
     name: elementName,
   };

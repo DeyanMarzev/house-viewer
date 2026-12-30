@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { contains, everything, floorRegion, intersect, moveSide, overlaps, union, type Region } from '../src/viewer/region';
 import { elementName, type HouseElement, type Manifest, type Vec3 } from '../src/viewer/types';
+import { forget, undoStep } from '../src/viewer/hides';
 import { lookOf, replacedBy, type Visibility } from '../src/viewer/visibility';
 
 const box: Region = { min: [0, 0, 0], max: [4, 3, 5] };
@@ -77,6 +78,21 @@ describe('converted models', () => {
   });
   it('puts something on every floor', () => {
     for (const l of m.levels) expect(m.elements.some((e) => e.level === l.id)).toBe(true);
+  });
+});
+
+describe('undo hide', () => {
+  it('brings back the latest step first', () => {
+    const { back, left } = undoStep([['wall'], ['door', 'lamp']], new Set(['wall', 'door', 'lamp']));
+    expect(back).toEqual(['door', 'lamp']);
+    expect(undoStep(left, new Set(['wall'])).back).toEqual(['wall']);
+  });
+  it('skips what is showing again already', () => {
+    expect(undoStep([['wall'], ['door']], new Set(['wall']))).toEqual({ back: ['wall'], left: [] });
+    expect(undoStep([['wall']], new Set())).toEqual({ back: [], left: [] });
+  });
+  it('forgets objects in a room that is switched off', () => {
+    expect(forget([['wall', 'chair'], ['chair']], new Set(['chair']))).toEqual([['wall']]);
   });
 });
 

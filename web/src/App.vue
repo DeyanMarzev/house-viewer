@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import DocumentList from './components/DocumentList.vue';
 import FurnitureButton from './components/FurnitureButton.vue';
+import HiddenButton from './components/HiddenButton.vue';
 import ObjectDetails from './components/ObjectDetails.vue';
 import ObjectList from './components/ObjectList.vue';
 import SettingsButton from './components/SettingsButton.vue';
@@ -13,7 +14,7 @@ import { elementName } from './viewer/types';
 import { useViewer } from './viewer/useViewer';
 
 const viewer = useViewer();
-const { status, error, progress, hovered, floor, cut, level, box, changed, selection, selecting, multi, furniture, view, manifest, listOpen, walk, walkHint } = viewer;
+const { status, error, progress, hovered, floor, cut, level, box, changed, selection, selecting, multi, furniture, view, manifest, listOpen, walk, walkHint, justHid } = viewer;
 useWalkKeys(viewer);
 const canvas = ref<HTMLCanvasElement>();
 const docs = useDocs();
@@ -28,6 +29,11 @@ const summary = computed(() => {
 function onKey(e: KeyboardEvent) {
   if (e.target instanceof HTMLTextAreaElement) return;
   if (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox' && e.target.type !== 'radio') return;
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    viewer.undoHide();
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   // Escape closes the settings, nothing else.
   if (document.querySelector('[popover]:popover-open')) return;
@@ -103,7 +109,8 @@ const reload = () => location.reload();
           <template v-else><span class="mouse-only">W A S D to walk, Shift to hurry, drag to look, F for furniture</span><span class="touch-only">Left thumb walks, right thumb looks</span></template>
         </p>
         <ThumbStick v-if="walk === 'on'" class="touch-only" @steer="viewer.steer" />
-        <p v-if="summary && walk === 'off'" class="note">
+        <p v-if="justHid" class="note hid" role="status"><span>{{ justHid }}</span> hidden <button class="link" title="Ctrl+Z" @click="viewer.undoHide()">Undo</button></p>
+        <p v-else-if="summary && walk === 'off'" class="note">
           {{ summary }}
           <label><input v-model="view.ghost" type="checkbox" /> Keep the rest faint</label>
         </p>
@@ -113,6 +120,7 @@ const reload = () => location.reload();
           <template v-if="walk === 'on'">
             <FurnitureButton :viewer="viewer" />
             <button :aria-pressed="selecting" @click="viewer.setSelecting(!selecting)">Select</button>
+            <HiddenButton :viewer="viewer" />
           </template>
           <button @click="viewer.stopWalk()">{{ walk === 'on' ? 'Stop walking' : 'Cancel' }}</button>
         </div>
@@ -124,6 +132,7 @@ const reload = () => location.reload();
           <button @click="viewer.home()">Whole house</button>
           <button @click="viewer.top()">From above</button>
           <button :aria-pressed="!!box" @click="viewer.toggleBox()">Section box</button>
+          <HiddenButton :viewer="viewer" />
           <button :disabled="!changed" @click="viewer.showAll()">Show all</button>
         </div>
       </template>
