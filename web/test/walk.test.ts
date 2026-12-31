@@ -102,5 +102,6 @@ describe('walking in the real house', () => {
     const is = (layer: string, category: string, type = '') => touch({ layer, category, type });
     expect([is('structure', 'Walls'), is('finishes', 'Doors'), is('plumbing', 'Pipes')]).toEqual(['solid', null, 'obstacle']);
     expect([is('room:1', 'Furniture', 'Sofa'), is('room:1', 'Joinery', 'Bifold doors'), is('room:1', 'Soft furnishings', 'Rug')]).toEqual(['obstacle', null, null]);
+    expect([is('room:1', 'Ground', 'Lawn'), is('room:1', 'Fences and walls', 'Shed'), is('room:1', 'Plants', 'Vine')]).toEqual(['solid', 'obstacle', null]);
   });
 });

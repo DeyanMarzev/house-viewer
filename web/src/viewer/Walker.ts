@@ -17,8 +17,9 @@ export interface WalkInput { /** Right, -1 to 1. */ x: number; /** Forward, -1 t
 
 /** `solid` can be stood on and stepped onto; `obstacle` only stops you; the rest is walked straight through. */
 export function touch(e: Pick<HouseElement, 'layer' | 'category' | 'type'>): 'solid' | 'obstacle' | null {
+  if (e.layer.startsWith('room:') && e.category === 'Ground') return 'solid';
   if (e.layer.startsWith('room:'))
-    return ['Furniture', 'Heating', 'Joinery'].includes(e.category) && !/door/i.test(e.type ?? '') ? 'obstacle' : null;
+    return ['Furniture', 'Heating', 'Joinery', 'Fences and walls'].includes(e.category) && !/door/i.test(e.type ?? '') ? 'obstacle' : null;
   if (e.category === 'Doors' || e.layer === 'sensors') return null;
   return e.layer === 'plumbing' ? 'obstacle' : 'solid';
 }
